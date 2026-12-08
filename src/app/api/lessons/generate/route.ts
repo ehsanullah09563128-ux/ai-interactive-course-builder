@@ -1,10 +1,11 @@
+
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { lessons } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
-import { getCurrentUser } from "@/lib/auth";
+import { requireTutor } from "@/lib/authorization";
 import { transformLectureToLesson } from "@/lib/ai-engine";
 import { slugify } from "@/lib/utils";
 import type { ActivitySubtype } from "@/types/lesson";
@@ -39,7 +40,7 @@ const generateSchema = z.object({
   includeReflection: z.boolean().optional().default(true),
   includeKnowledgeCheck: z.boolean().optional().default(true),
   chunkDensity: z.enum(["bite-sized", "balanced", "detailed"]).optional().default("balanced"),
-  status: z.enum(["draft", "published"]).optional().default("published"),
+  status: z.enum(["draft", "published"]).optional().default("draft"),
 });
 
 const COVER_IMAGES = [
@@ -66,15 +67,31 @@ function pickCoverImage(title: string, requested?: string): string {
 
 export async function POST(req: Request) {
   try {
+    // Only authenticated tutors can generate lessons.
+    const auth = await requireTutor();
+
+    if (!auth.user) {
+      return NextResponse.json(
+        { error: auth.error },
+        { status: auth.status }
+      );
+    }
+
     await ensureSeeded();
+
     const body = await req.json();
     const parsed = generateSchema.safeParse(body);
+
     if (!parsed.success) {
       const firstMsg = parsed.error.issues[0]?.message || "Invalid lecture input.";
-      return NextResponse.json({ error: firstMsg, issues: parsed.error.issues }, { status: 400 });
+      return NextResponse.json(
+        { error: firstMsg, issues: parsed.error.issues },
+        { status: 400 }
+      );
     }
 
     const input = parsed.data;
+
     const coverImage = pickCoverImage(
       `${input.unitTitle} ${input.qualificationTitle}`,
       input.coverImage
@@ -101,16 +118,16 @@ export async function POST(req: Request) {
 
     const baseSlug = slugify(`${input.unitTitle}-${input.unitCode}`) || "interactive-lesson";
     let candidateSlug = baseSlug;
+
     const existing = await db
       .select({ id: lessons.id })
       .from(lessons)
       .where(eq(lessons.slug, candidateSlug))
       .limit(1);
+
     if (existing.length > 0) {
       candidateSlug = `${baseSlug}-${Date.now().toString(36).slice(-4)}`;
     }
-
-    const user = await getCurrentUser();
 
     const [created] = await db
       .insert(lessons)
@@ -129,14 +146,16 @@ export async function POST(req: Request) {
         sectionsJson: generated.sections,
         fidelityScore: generated.fidelityScore,
         status: input.status,
-        authorId: user?.id ?? null,
+        authorId: auth.user.id,
         aiMetadata: generated.aiMetadata,
       })
       .returning();
 
     return NextResponse.json({ lesson: created }, { status: 201 });
+
   } catch (error) {
     console.error("POST /api/lessons/generate error:", error);
+
     return NextResponse.json(
       { error: "Failed to transform lecture content. Please try again." },
       { status: 500 }

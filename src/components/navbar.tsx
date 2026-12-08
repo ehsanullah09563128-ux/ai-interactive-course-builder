@@ -1,3 +1,4 @@
+
 "use client";
 
 import React, { useEffect, useState } from "react";
@@ -74,6 +75,7 @@ export function ThemeToggle() {
   }
 
   const isDark = theme === "dark";
+
   return (
     <button
       type="button"
@@ -90,13 +92,19 @@ export function ThemeToggle() {
 export function Navbar() {
   const pathname = usePathname();
   const { user, setUser, viewMode, setViewMode, logout } = useAppContext();
+
   const [mobileOpen, setMobileOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [role, setRole] = useState<"tutor" | "learner">("tutor");
+
+  // Learner is the safer default for public registration.
+  const [role, setRole] = useState<"tutor" | "learner">("learner");
+  const [code, setCode] = useState("");
+
   const [org, setOrg] = useState("QualCraft UK College");
   const [authError, setAuthError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -110,27 +118,51 @@ export function Navbar() {
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
     setAuthError("");
+
+    if (authTab === "register" && !/^[A-Z0-9]{6}$/.test(code)) {
+      setAuthError("Please enter a valid 6-character invitation code.");
+      return;
+    }
+
     setSubmitting(true);
+
     try {
-      const endpoint = authTab === "login" ? "/api/auth/login" : "/api/auth/register";
+      const endpoint =
+        authTab === "login"
+          ? "/api/auth/login"
+          : "/api/auth/register";
+
       const payload =
         authTab === "login"
           ? { email, password }
-          : { name, email, password, role, organisation: org };
+          : {
+              name,
+              email,
+              password,
+              role,
+              code,
+              organisation: org,
+            };
+
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+
       const data = await res.json();
+
       if (!res.ok) {
         setAuthError(data.error || "Authentication failed.");
         return;
       }
+
       setUser(data.user);
       setViewMode(data.user.role);
       setAuthOpen(false);
+
       setPassword("");
+      setCode("");
     } catch {
       setAuthError("Network error — please try again.");
     } finally {
@@ -144,11 +176,13 @@ export function Navbar() {
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-6">
             <BrandLogo />
+
             <nav className="hidden items-center gap-1 md:flex" aria-label="Primary navigation">
               {navItems.map((item) => {
                 const active =
                   item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
                 const Icon = item.icon;
+
                 return (
                   <Link
                     key={item.href}
@@ -188,6 +222,7 @@ export function Navbar() {
                 <PenTool className="h-3.5 w-3.5" />
                 Tutor
               </button>
+
               <button
                 type="button"
                 onClick={() => setViewMode("learner")}
@@ -211,6 +246,7 @@ export function Navbar() {
                   <UserIcon className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                   <span className="max-w-[110px] truncate">{user.name}</span>
                 </span>
+
                 <Button
                   variant="ghost"
                   size="icon"
@@ -256,6 +292,7 @@ export function Navbar() {
             <div className="flex flex-col gap-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
+
                 return (
                   <Link
                     key={item.href}
@@ -269,6 +306,7 @@ export function Navbar() {
                 );
               })}
             </div>
+
             <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
               <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-900">
                 <button
@@ -283,6 +321,7 @@ export function Navbar() {
                 >
                   Tutor
                 </button>
+
                 <button
                   type="button"
                   onClick={() => setViewMode("learner")}
@@ -296,6 +335,7 @@ export function Navbar() {
                   Learner
                 </button>
               </div>
+
               {user ? (
                 <Button variant="outline" size="sm" onClick={() => void logout()}>
                   Sign out
@@ -323,6 +363,7 @@ export function Navbar() {
             <DialogTitle>
               {authTab === "login" ? "Sign in to QualCraft AI" : "Create your account"}
             </DialogTitle>
+
             <DialogDescription>
               Optional — guest progress is already saved automatically, or sign in to sync across
               tutor and learner profiles.
@@ -345,6 +386,7 @@ export function Navbar() {
             >
               Sign In
             </button>
+
             <button
               type="button"
               onClick={() => {
@@ -367,6 +409,7 @@ export function Navbar() {
               <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
                 Quick-fill UK Demo Accounts
               </p>
+
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -378,6 +421,7 @@ export function Navbar() {
                 >
                   Tutor (Dr. Hughes)
                 </button>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -399,44 +443,88 @@ export function Navbar() {
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Full Name
                   </label>
+
                   <Input
                     required
+                    minLength={2}
+                    maxLength={80}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Sarah Jenkins"
                   />
                 </div>
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                       Role
                     </label>
+
                     <select
                       value={role}
-                      onChange={(e) => setRole(e.target.value as "tutor" | "learner")}
+                      onChange={(e) => {
+                        setRole(e.target.value as "tutor" | "learner");
+                        setCode("");
+                        setAuthError("");
+                      }}
                       className="flex h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-900"
                     >
-                      <option value="tutor">Tutor / Developer</option>
                       <option value="learner">Learner</option>
+                      <option value="tutor">Tutor / Developer</option>
                     </select>
                   </div>
+
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                       Organisation
                     </label>
+
                     <Input
                       value={org}
+                      maxLength={100}
                       onChange={(e) => setOrg(e.target.value)}
                       placeholder="UK College / Provider"
                     />
                   </div>
                 </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {role === "tutor" ? "Tutor Invitation Code" : "Learner Invitation Code"}
+                  </label>
+
+                  <Input
+                    required
+                    type="text"
+                    value={code}
+                    onChange={(e) =>
+                      setCode(
+                        e.target.value
+                          .toUpperCase()
+                          .replace(/[^A-Z0-9]/g, "")
+                          .slice(0, 6)
+                      )
+                    }
+                    placeholder="Enter your 6-character code"
+                    maxLength={6}
+                    minLength={6}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono tracking-[0.2em] uppercase"
+                  />
+
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Enter the invitation code provided for your selected account type.
+                  </p>
+                </div>
               </>
             )}
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Email Address
               </label>
+
               <Input
                 type="email"
                 required
@@ -445,23 +533,28 @@ export function Navbar() {
                 placeholder="name@college.ac.uk"
               />
             </div>
+
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Password
               </label>
+
               <Input
                 type="password"
                 required
+                minLength={authTab === "register" ? 8 : undefined}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
               />
             </div>
+
             {authError && (
               <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
                 {authError}
               </p>
             )}
+
             <Button type="submit" className="w-full" disabled={submitting}>
               {submitting
                 ? "Please wait..."

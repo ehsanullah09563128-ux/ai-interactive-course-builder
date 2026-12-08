@@ -1,3 +1,4 @@
+
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { randomUUID } from "crypto";
@@ -6,9 +7,14 @@ import type { UserSummary } from "@/types/lesson";
 export const AUTH_COOKIE = "qualcraft_auth";
 export const LEARNER_COOKIE = "qualcraft_learner_session";
 
-const rawSecret =
-  process.env.SESSION_SECRET ||
-  "qualcraft-uk-qualification-builder-local-dev-secret-2026";
+const rawSecret = process.env.SESSION_SECRET;
+
+if (!rawSecret || rawSecret.length < 32) {
+  throw new Error(
+    "SESSION_SECRET must be set in environment variables and contain at least 32 characters."
+  );
+}
+
 const secretKey = new TextEncoder().encode(rawSecret);
 
 export async function signUserToken(user: UserSummary): Promise<string> {

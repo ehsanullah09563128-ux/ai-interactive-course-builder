@@ -19,8 +19,8 @@ export const users = pgTable("users", {
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
-  role: text("role").$type<"tutor" | "learner">().notNull().default("tutor"),
-  organisation: text("organisation").notNull().default("QualCraft UK College"),
+  role: text("role").$type<"tutor" | "learner">().notNull().default("learner"),
+  organisation: text("organisation").notNull().default("Inspire London College"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

@@ -1,14 +1,21 @@
+
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { lessons } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
-import { regenerateSingleSection, transformLectureToLesson } from "@/lib/ai-engine";
+import {
+  regenerateSingleSection,
+  transformLectureToLesson,
+} from "@/lib/ai-engine";
+import { requireTutor } from "@/lib/authorization";
 import type { ActivitySubtype } from "@/types/lesson";
 
 const regenSchema = z.object({
-  mode: z.enum(["section", "all-activities", "full-rebuild"]).default("section"),
+  mode: z
+    .enum(["section", "all-activities", "full-rebuild"])
+    .default("section"),
   sectionId: z.string().optional(),
   variantSeed: z.number().int().optional(),
   newActivitySubtype: z
@@ -23,28 +30,67 @@ const regenSchema = z.object({
       "quick-recap",
     ])
     .optional(),
-});
+}).strict();
 
 export async function POST(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    // Only authenticated tutors can regenerate lessons.
+    const auth = await requireTutor();
+
+    if (!auth.user) {
+      return NextResponse.json(
+        { error: auth.error },
+        { status: auth.status }
+      );
+    }
+
     await ensureSeeded();
+
     const { id } = await context.params;
-    const [existing] = await db.select().from(lessons).where(eq(lessons.id, id)).limit(1);
+
+    const [existing] = await db
+      .select()
+      .from(lessons)
+      .where(eq(lessons.id, id))
+      .limit(1);
+
     if (!existing) {
-      return NextResponse.json({ error: "Lesson not found." }, { status: 404 });
+      return NextResponse.json(
+        { error: "Lesson not found." },
+        { status: 404 }
+      );
+    }
+
+    // Tutors can only regenerate their own lessons.
+    if (existing.authorId !== auth.user.id) {
+      return NextResponse.json(
+        { error: "Access denied. You do not own this lesson." },
+        { status: 403 }
+      );
     }
 
     const body = await req.json();
     const parsed = regenSchema.safeParse(body);
+
     if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid regeneration request." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid regeneration request." },
+        { status: 400 }
+      );
     }
 
-    const { mode, sectionId, variantSeed, newActivitySubtype } = parsed.data;
-    const seed = variantSeed ?? Math.floor(Math.random() * 97) + 1;
+    const {
+      mode,
+      sectionId,
+      variantSeed,
+      newActivitySubtype,
+    } = parsed.data;
+
+    const seed =
+      variantSeed ?? Math.floor(Math.random() * 97) + 1;
 
     let nextSections = existing.sectionsJson;
     let nextFidelity = existing.fidelityScore;
@@ -63,28 +109,50 @@ export async function POST(
         coverImage: existing.coverImage,
         strictVerbatimMode: true,
       });
+
       nextSections = rebuilt.sections;
       nextFidelity = rebuilt.fidelityScore;
       nextMeta = rebuilt.aiMetadata;
     } else if (mode === "all-activities") {
       nextSections = existing.sectionsJson.map((sec, idx) =>
         sec.isAiGenerated
-          ? regenerateSingleSection(sec, existing, { variantSeed: seed + idx })
+          ? regenerateSingleSection(sec, existing, {
+              variantSeed: seed + idx,
+            })
           : sec
       );
     } else {
       if (!sectionId) {
-        return NextResponse.json({ error: "sectionId is required." }, { status: 400 });
+        return NextResponse.json(
+          { error: "sectionId is required." },
+          { status: 400 }
+        );
       }
-      const target = existing.sectionsJson.find((s) => s.id === sectionId);
+
+      const target = existing.sectionsJson.find(
+        (section) => section.id === sectionId
+      );
+
       if (!target) {
-        return NextResponse.json({ error: "Section not found." }, { status: 404 });
+        return NextResponse.json(
+          { error: "Section not found." },
+          { status: 404 }
+        );
       }
-      const updatedSec = regenerateSingleSection(target, existing, {
-        variantSeed: seed,
-        newActivitySubtype: newActivitySubtype as ActivitySubtype | undefined,
-      });
-      nextSections = existing.sectionsJson.map((s) => (s.id === sectionId ? updatedSec : s));
+
+      const updatedSec = regenerateSingleSection(
+        target,
+        existing,
+        {
+          variantSeed: seed,
+          newActivitySubtype:
+            newActivitySubtype as ActivitySubtype | undefined,
+        }
+      );
+
+      nextSections = existing.sectionsJson.map((section) =>
+        section.id === sectionId ? updatedSec : section
+      );
     }
 
     const [saved] = await db
@@ -95,7 +163,9 @@ export async function POST(
         aiMetadata: {
           ...nextMeta,
           sectionCount: nextSections.length,
-          activityCount: nextSections.filter((s) => s.isAiGenerated).length,
+          activityCount: nextSections.filter(
+            (section) => section.isAiGenerated
+          ).length,
         },
         updatedAt: new Date(),
       })
@@ -104,7 +174,14 @@ export async function POST(
 
     return NextResponse.json({ lesson: saved });
   } catch (error) {
-    console.error("POST /api/lessons/[id]/regenerate error:", error);
-    return NextResponse.json({ error: "Failed to regenerate section." }, { status: 500 });
+    console.error(
+      "POST /api/lessons/[id]/regenerate error:",
+      error
+    );
+
+    return NextResponse.json(
+      { error: "Failed to regenerate section." },
+      { status: 500 }
+    );
   }
 }
