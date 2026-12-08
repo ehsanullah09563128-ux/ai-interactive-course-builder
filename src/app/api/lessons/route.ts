@@ -4,10 +4,19 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { lessonProgress, lessons } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
-import { LEARNER_COOKIE, learnerCookieOptions, resolveLearnerSession } from "@/lib/auth";
+import { SEED_LESSONS } from "@/db/seed-data";
+import {
+  LEARNER_COOKIE,
+  learnerCookieOptions,
+  resolveLearnerSession,
+} from "@/lib/auth";
 import { getAuthenticatedUser } from "@/lib/authorization";
 
 export const dynamic = "force-dynamic";
+
+// Identify official demo lessons by their seeded slugs.
+// This also recognises demo lessons already present in the database.
+const demoLessonSlugs = new Set(SEED_LESSONS.map((lesson) => lesson.slug));
 
 export async function GET(req: Request) {
   try {
@@ -18,11 +27,8 @@ export async function GET(req: Request) {
     const level = (searchParams.get("level") ?? "").trim();
     const status = (searchParams.get("status") ?? "").trim();
 
-    // Verify the current user's account and database role.
     const user = await getAuthenticatedUser();
 
-    // Fetch only the fields needed by the course listing.
-    // Original lecture content and internal AI metadata are excluded.
     const rows = await db
       .select({
         id: lessons.id,
@@ -46,47 +52,49 @@ export async function GET(req: Request) {
       .from(lessons)
       .orderBy(desc(lessons.updatedAt));
 
-    // Tutors can see only their own lessons.
-    // Learners and guests can see published lessons only.
+    // Tutors can access their own lessons AND official shared demo lessons.
+    // Learners and guests can access published lessons only.
     const accessibleRows =
       user?.role === "tutor"
-        ? rows.filter((lesson) => lesson.authorId === user.id)
+        ? rows.filter(
+            (lesson) =>
+              lesson.authorId === user.id ||
+              demoLessonSlugs.has(lesson.slug)
+          )
         : rows.filter((lesson) => lesson.status === "published");
 
-    // Apply optional listing filters.
-    const filtered = accessibleRows
-      .filter((lesson) => {
-        if (level && level !== "all" && lesson.levelBadge !== level) {
+    const filtered = accessibleRows.filter((lesson) => {
+      if (level && level !== "all" && lesson.levelBadge !== level) {
+        return false;
+      }
+
+      // Only tutors can filter by draft or published status.
+      if (user?.role === "tutor" && status && status !== "all") {
+        if (
+          (status === "draft" || status === "published") &&
+          lesson.status !== status
+        ) {
           return false;
         }
+      }
 
-        // Only tutors can filter by draft or published status.
-        if (user?.role === "tutor" && status && status !== "all") {
-          if (
-            (status === "draft" || status === "published") &&
-            lesson.status !== status
-          ) {
-            return false;
-          }
-        }
+      if (q) {
+        const haystack = [
+          lesson.unitTitle,
+          lesson.qualificationTitle,
+          lesson.unitCode,
+          lesson.learningOutcome,
+          lesson.assessmentCriterion,
+          lesson.awardingBody,
+        ]
+          .join(" ")
+          .toLowerCase();
 
-        if (q) {
-          const haystack = [
-            lesson.unitTitle,
-            lesson.qualificationTitle,
-            lesson.unitCode,
-            lesson.learningOutcome,
-            lesson.assessmentCriterion,
-            lesson.awardingBody,
-          ]
-            .join(" ")
-            .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
 
-          if (!haystack.includes(q)) return false;
-        }
-
-        return true;
-      });
+      return true;
+    });
 
     const session = await resolveLearnerSession();
 
@@ -95,7 +103,6 @@ export async function GET(req: Request) {
       .from(lessonProgress)
       .where(eq(lessonProgress.sessionKey, session.sessionKey));
 
-    // Ignore progress belonging to lessons the current user cannot access.
     const accessibleLessonIds = new Set(
       accessibleRows.map((lesson) => lesson.id)
     );
@@ -111,7 +118,6 @@ export async function GET(req: Request) {
     const lessonsWithProgress = filtered.map((lesson) => {
       const prog = progressMap.get(lesson.id);
 
-      // Do not expose the internal author ID in the API response.
       const { authorId, ...safeLesson } = lesson;
 
       return {
@@ -131,7 +137,6 @@ export async function GET(req: Request) {
       };
     });
 
-    // Aggregate statistics using accessible lessons and their progress.
     const totalLessons = accessibleRows.length;
 
     const completedLessons = visibleProgressRows.filter(

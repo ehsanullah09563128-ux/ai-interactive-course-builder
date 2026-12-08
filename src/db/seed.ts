@@ -1,3 +1,4 @@
+
 import bcrypt from "bcryptjs";
 import { count } from "drizzle-orm";
 import { db } from "./index";
@@ -7,7 +8,7 @@ import { SEED_LESSONS } from "./seed-data";
 let seedPromise: Promise<void> | null = null;
 
 export async function runSeed(): Promise<void> {
-  // Seed demo tutor & learner accounts idempotently
+  // Seed demo tutor and learner accounts idempotently.
   const tutorHash = await bcrypt.hash("TutorPass123!", 10);
   const learnerHash = await bcrypt.hash("LearnerPass123!", 10);
 
@@ -31,12 +32,12 @@ export async function runSeed(): Promise<void> {
     ])
     .onConflictDoNothing({ target: users.email });
 
-  const [existingTutor] = await db.select().from(users).limit(1);
-
   const baseTime = Date.now() - 1000 * 60 * 60 * 24;
+
   for (let i = 0; i < SEED_LESSONS.length; i++) {
     const item = SEED_LESSONS[i];
     const ts = new Date(baseTime - i * 1000 * 60 * 60);
+
     await db
       .insert(lessons)
       .values({
@@ -54,7 +55,10 @@ export async function runSeed(): Promise<void> {
         sectionsJson: item.sectionsJson,
         fidelityScore: item.fidelityScore,
         status: item.status,
-        authorId: existingTutor?.id ?? null,
+
+        // Demo lessons are shared, not owned by an individual tutor.
+        authorId: null,
+
         aiMetadata: item.aiMetadata,
         createdAt: ts,
         updatedAt: ts,
@@ -65,9 +69,11 @@ export async function runSeed(): Promise<void> {
 
 export async function ensureSeeded(): Promise<void> {
   if (seedPromise) return seedPromise;
+
   seedPromise = (async () => {
     try {
       const [{ value }] = await db.select({ value: count() }).from(lessons);
+
       if (Number(value) === 0) {
         await runSeed();
       }
@@ -76,5 +82,6 @@ export async function ensureSeeded(): Promise<void> {
       throw err;
     }
   })();
+
   return seedPromise;
 }
