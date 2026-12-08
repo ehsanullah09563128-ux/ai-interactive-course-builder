@@ -30,16 +30,25 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
+const SHOW_DEMO_ACCOUNTS = process.env.NODE_ENV === "development";
+
 export function BrandLogo({ compact = false }: { compact?: boolean }) {
   return (
     <Link href="/" className="group flex items-center gap-2.5 whitespace-nowrap">
       <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 via-indigo-600 to-teal-500 text-white shadow-sm shadow-indigo-600/25 transition-transform duration-200 group-hover:scale-105">
-        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.1">
+        <svg
+          viewBox="0 0 24 24"
+          className="h-5 w-5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.1"
+        >
           <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H11v16H6.5A2.5 2.5 0 0 1 4 17.5v-11Z" />
           <path d="M13 4h4.5A2.5 2.5 0 0 1 20 6.5V11h-7V4Z" />
           <path d="m14.5 16 1.8 1.8L20 14" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </span>
+
       {!compact && (
         <span className="flex flex-col leading-none">
           <span className="font-display text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
@@ -101,7 +110,6 @@ export function Navbar() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
 
-  // Learner is the safer default for public registration.
   const [role, setRole] = useState<"tutor" | "learner">("learner");
   const [code, setCode] = useState("");
 
@@ -114,6 +122,16 @@ export function Navbar() {
     { href: "/create", label: "AI Builder", icon: Sparkles },
     { href: "/progress", label: "Progress", icon: BarChart3 },
   ];
+
+  // Learners cannot activate tutor mode from the interface.
+  function changeViewMode(mode: "tutor" | "learner") {
+    if (mode === "tutor" && user?.role !== "tutor") {
+      setViewMode("learner");
+      return;
+    }
+
+    setViewMode(mode);
+  }
 
   async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -177,10 +195,16 @@ export function Navbar() {
           <div className="flex items-center gap-6">
             <BrandLogo />
 
-            <nav className="hidden items-center gap-1 md:flex" aria-label="Primary navigation">
+            <nav
+              className="hidden items-center gap-1 md:flex"
+              aria-label="Primary navigation"
+            >
               {navItems.map((item) => {
                 const active =
-                  item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+                  item.href === "/"
+                    ? pathname === "/"
+                    : pathname.startsWith(item.href);
+
                 const Icon = item.icon;
 
                 return (
@@ -203,40 +227,41 @@ export function Navbar() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            {/* Tutor / Learner Role Mode Toggle */}
-            <div
-              className="hidden items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 sm:flex dark:border-slate-700 dark:bg-slate-900"
-              role="group"
-              aria-label="Perspective switcher"
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode("tutor")}
-                className={cn(
-                  "flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all",
-                  viewMode === "tutor"
-                    ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                )}
+            {user?.role === "tutor" && (
+              <div
+                className="hidden items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 sm:flex dark:border-slate-700 dark:bg-slate-900"
+                role="group"
+                aria-label="Perspective switcher"
               >
-                <PenTool className="h-3.5 w-3.5" />
-                Tutor
-              </button>
+                <button
+                  type="button"
+                  onClick={() => changeViewMode("tutor")}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all",
+                    viewMode === "tutor"
+                      ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  )}
+                >
+                  <PenTool className="h-3.5 w-3.5" />
+                  Tutor
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setViewMode("learner")}
-                className={cn(
-                  "flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all",
-                  viewMode === "learner"
-                    ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                )}
-              >
-                <GraduationCap className="h-3.5 w-3.5" />
-                Learner
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => changeViewMode("learner")}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all",
+                    viewMode === "learner"
+                      ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                  )}
+                >
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  Learner
+                </button>
+              </div>
+            )}
 
             <ThemeToggle />
 
@@ -286,7 +311,6 @@ export function Navbar() {
           </div>
         </div>
 
-        {/* Mobile Nav */}
         {mobileOpen && (
           <div className="border-t border-slate-200 bg-white px-4 py-3 md:hidden dark:border-slate-800 dark:bg-slate-950">
             <div className="flex flex-col gap-1">
@@ -308,33 +332,35 @@ export function Navbar() {
             </div>
 
             <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-              <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-900">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("tutor")}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-xs font-semibold",
-                    viewMode === "tutor"
-                      ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
-                      : "text-slate-500"
-                  )}
-                >
-                  Tutor
-                </button>
+              {user?.role === "tutor" && (
+                <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => changeViewMode("tutor")}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-xs font-semibold",
+                      viewMode === "tutor"
+                        ? "bg-white text-indigo-700 shadow-xs dark:bg-slate-800 dark:text-indigo-300"
+                        : "text-slate-500"
+                    )}
+                  >
+                    Tutor
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setViewMode("learner")}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 text-xs font-semibold",
-                    viewMode === "learner"
-                      ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
-                      : "text-slate-500"
-                  )}
-                >
-                  Learner
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => changeViewMode("learner")}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 text-xs font-semibold",
+                      viewMode === "learner"
+                        ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
+                        : "text-slate-500"
+                    )}
+                  >
+                    Learner
+                  </button>
+                </div>
+              )}
 
               {user ? (
                 <Button variant="outline" size="sm" onClick={() => void logout()}>
@@ -361,7 +387,9 @@ export function Navbar() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {authTab === "login" ? "Sign in to QualCraft AI" : "Create your account"}
+              {authTab === "login"
+                ? "Sign in to QualCraft AI"
+                : "Create your account"}
             </DialogTitle>
 
             <DialogDescription>
@@ -404,7 +432,7 @@ export function Navbar() {
             </button>
           </div>
 
-          {authTab === "login" && (
+          {authTab === "login" && SHOW_DEMO_ACCOUNTS && (
             <div className="mb-4 rounded-xl border border-indigo-200/70 bg-indigo-50/70 p-3 dark:border-indigo-900 dark:bg-indigo-950/40">
               <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
                 Quick-fill UK Demo Accounts
@@ -490,7 +518,9 @@ export function Navbar() {
 
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {role === "tutor" ? "Tutor Invitation Code" : "Learner Invitation Code"}
+                    {role === "tutor"
+                      ? "Tutor Invitation Code"
+                      : "Learner Invitation Code"}
                   </label>
 
                   <Input

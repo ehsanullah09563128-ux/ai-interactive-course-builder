@@ -1,37 +1,45 @@
 
 import bcrypt from "bcryptjs";
-import { count } from "drizzle-orm";
+import { count, inArray } from "drizzle-orm";
 import { db } from "./index";
 import { lessons, users } from "./schema";
 import { SEED_LESSONS } from "./seed-data";
 
 let seedPromise: Promise<void> | null = null;
 
+const DEMO_ACCOUNTS = [
+  "tutor@qualcraft.ac.uk",
+  "learner@qualcraft.ac.uk",
+];
+
 export async function runSeed(): Promise<void> {
-  // Seed demo tutor and learner accounts idempotently.
-  const tutorHash = await bcrypt.hash("TutorPass123!", 10);
-  const learnerHash = await bcrypt.hash("LearnerPass123!", 10);
+  // Never create publicly known demo accounts in production.
+  if (process.env.NODE_ENV !== "production") {
+    const tutorHash = await bcrypt.hash("TutorPass123!", 10);
+    const learnerHash = await bcrypt.hash("LearnerPass123!", 10);
 
-  await db
-    .insert(users)
-    .values([
-      {
-        name: "Dr. Eleanor Hughes",
-        email: "tutor@qualcraft.ac.uk",
-        passwordHash: tutorHash,
-        role: "tutor",
-        organisation: "QualCraft UK College",
-      },
-      {
-        name: "Callum Patel",
-        email: "learner@qualcraft.ac.uk",
-        passwordHash: learnerHash,
-        role: "learner",
-        organisation: "QualCraft UK College",
-      },
-    ])
-    .onConflictDoNothing({ target: users.email });
+    await db
+      .insert(users)
+      .values([
+        {
+          name: "Dr. Eleanor Hughes",
+          email: "tutor@qualcraft.ac.uk",
+          passwordHash: tutorHash,
+          role: "tutor",
+          organisation: "QualCraft UK College",
+        },
+        {
+          name: "Callum Patel",
+          email: "learner@qualcraft.ac.uk",
+          passwordHash: learnerHash,
+          role: "learner",
+          organisation: "QualCraft UK College",
+        },
+      ])
+      .onConflictDoNothing({ target: users.email });
+  }
 
+  // Shared demo lessons are seeded in both development and production.
   const baseTime = Date.now() - 1000 * 60 * 60 * 24;
 
   for (let i = 0; i < SEED_LESSONS.length; i++) {
@@ -72,7 +80,18 @@ export async function ensureSeeded(): Promise<void> {
 
   seedPromise = (async () => {
     try {
-      const [{ value }] = await db.select({ value: count() }).from(lessons);
+      // Remove old public demo accounts from production databases.
+      // Their associated lesson/progress references use onDelete: set null.
+      if (process.env.NODE_ENV === "production") {
+        await db
+          .delete(users)
+          .where(inArray(users.email, DEMO_ACCOUNTS));
+      }
+
+      // Seed lessons only when the lessons table is empty.
+      const [{ value }] = await db
+        .select({ value: count() })
+        .from(lessons);
 
       if (Number(value) === 0) {
         await runSeed();
