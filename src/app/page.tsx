@@ -4,18 +4,14 @@ import { desc } from "drizzle-orm";
 import { db } from "@/db";
 import { lessons } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
-import { SEED_LESSONS } from "@/db/seed-data";
-import { getAuthenticatedUser } from "@/lib/authorization";
+import { redactQuizAnswers } from "@/lib/quiz-assessment";
+import { canListLesson } from "@/lib/lesson-access";
+import { getAuthenticatedUser, getEnrolledCourseIds } from "@/lib/authorization";
 import { Navbar } from "@/components/navbar";
 import { CourseHubClient } from "@/components/course-hub-client";
 import type { LessonRecord } from "@/types/lesson";
 
 export const dynamic = "force-dynamic";
-
-// Official seeded demo lessons are shared with every tutor.
-const demoLessonSlugs = new Set(
-  SEED_LESSONS.map((lesson) => lesson.slug)
-);
 
 export default async function HomePage() {
   await ensureSeeded();
@@ -29,6 +25,7 @@ export default async function HomePage() {
     .select({
       id: lessons.id,
       slug: lessons.slug,
+      courseId: lessons.courseId,
       qualificationTitle: lessons.qualificationTitle,
       levelBadge: lessons.levelBadge,
       awardingBody: lessons.awardingBody,
@@ -48,16 +45,9 @@ export default async function HomePage() {
     .from(lessons)
     .orderBy(desc(lessons.updatedAt));
 
-  // Tutors see their own lessons and all shared demo lessons.
-  // Learners and guests see published lessons only.
-  const accessibleRows =
-    user?.role === "tutor"
-      ? rows.filter(
-          (lesson) =>
-            lesson.authorId === user.id ||
-            demoLessonSlugs.has(lesson.slug)
-        )
-      : rows.filter((lesson) => lesson.status === "published");
+  // Use the same private-course policy as all lesson APIs.
+  const enrolled = await getEnrolledCourseIds(user);
+  const accessibleRows = rows.filter((lesson) => canListLesson(lesson, user, enrolled));
 
   // Remove internal ownership information before sending data to the client.
   const initialLessons = accessibleRows.map((r) => {
@@ -68,6 +58,7 @@ export default async function HomePage() {
 
     return {
       ...safeLesson,
+      sectionsJson: user?.role === "learner" ? redactQuizAnswers(safeLesson.sectionsJson) : safeLesson.sectionsJson,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
       progress: null,

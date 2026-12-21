@@ -2,6 +2,9 @@
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { randomUUID } from "crypto";
+import { and, eq, gt } from "drizzle-orm";
+import { db } from "@/db";
+import { authSessions, users } from "@/db/schema";
 import type { UserSummary } from "@/types/lesson";
 
 export const AUTH_COOKIE = "qualcraft_auth";
@@ -17,7 +20,9 @@ if (!rawSecret || rawSecret.length < 32) {
 
 const secretKey = new TextEncoder().encode(rawSecret);
 
-export async function signUserToken(user: UserSummary): Promise<string> {
+export async function signUserToken(user: UserSummary, authVersion: number): Promise<string> {
+  const id = randomUUID();
+  await db.insert(authSessions).values({ id, userId: user.id, authVersion, expiresAt: new Date(Date.now() + 7 * 86400000) });
   return new SignJWT({
     sub: user.id,
     name: user.name,
@@ -26,6 +31,7 @@ export async function signUserToken(user: UserSummary): Promise<string> {
     organisation: user.organisation,
   })
     .setProtectedHeader({ alg: "HS256" })
+    .setJti(id)
     .setIssuedAt()
     .setExpirationTime("7d")
     .sign(secretKey);
@@ -34,8 +40,11 @@ export async function signUserToken(user: UserSummary): Promise<string> {
 export async function verifyUserToken(token: string): Promise<UserSummary | null> {
   try {
     const { payload } = await jwtVerify(token, secretKey);
-    if (!payload.sub || !payload.email || !payload.name) return null;
-    const role = payload.role === "learner" ? "learner" : "tutor";
+    if (!payload.sub || !payload.email || !payload.name || !payload.jti || !/^[0-9a-f-]{36}$/i.test(payload.jti)) return null;
+    const [session] = await db.select({ id: authSessions.id }).from(authSessions).innerJoin(users, and(eq(authSessions.userId, users.id), eq(authSessions.authVersion, users.authVersion))).where(and(eq(authSessions.id, payload.jti), eq(authSessions.userId, payload.sub), gt(authSessions.expiresAt, new Date()))).limit(1);
+    if (!session) return null;
+    if (payload.role !== "learner" && payload.role !== "tutor" && payload.role !== "admin") return null;
+    const role = payload.role;
     return {
       id: String(payload.sub),
       name: String(payload.name),
@@ -101,4 +110,20 @@ export function learnerCookieOptions() {
     path: "/",
     maxAge: 60 * 60 * 24 * 90,
   };
+}
+
+/** Invalidate only the current browser session, including copied tokens. */
+export async function revokeCurrentSession(): Promise<void> {
+  const token = (await cookies()).get(AUTH_COOKIE)?.value;
+  if (!token) return;
+  let sessionId: string | undefined;
+  try {
+    const { payload } = await jwtVerify(token, secretKey);
+    sessionId = payload.jti;
+  } catch {
+    return; // Invalid or expired tokens need no revocation.
+  }
+  if (sessionId && /^[0-9a-f-]{36}$/i.test(sessionId)) {
+    await db.delete(authSessions).where(eq(authSessions.id, sessionId));
+  }
 }

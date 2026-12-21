@@ -18,7 +18,7 @@ const generateSchema = z.object({
   unitTitle: z.string().min(3).max(160),
   learningOutcome: z.string().min(4).max(360),
   assessmentCriterion: z.string().min(4).max(420),
-  sourceLecture: z.string().min(40, "Please paste at least a short paragraph of lecture content (40+ characters)."),
+  sourceLecture: z.string().min(40, "Please paste at least a short paragraph of lecture content (40+ characters).").max(100000),
   coverImage: z.string().optional(),
   strictVerbatimMode: z.boolean().optional().default(true),
   preferredActivities: z

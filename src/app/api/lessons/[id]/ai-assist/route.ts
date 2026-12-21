@@ -10,7 +10,8 @@ import {
   extractPlainTextFromSection,
   simplifyTextForLearner,
 } from "@/lib/ai-engine";
-import { getAuthenticatedUser } from "@/lib/authorization";
+import { getAuthenticatedUser, getEnrolledCourseIds } from "@/lib/authorization";
+import { canListLesson } from "@/lib/lesson-access";
 
 const assistSchema = z.object({
   action: z.enum(["simplify", "tutor-chat", "translate-preview"]),
@@ -44,11 +45,7 @@ export async function POST(
     // Verify the current user against the database.
     const user = await getAuthenticatedUser();
 
-    const isOwner =
-      user?.role === "tutor" && lesson.authorId === user.id;
-
-    // Public users and learners can only use published lessons.
-    if (lesson.status === "draft" && !isOwner) {
+    if (!canListLesson(lesson, user, await getEnrolledCourseIds(user))) {
       return NextResponse.json(
         { error: "Lesson not found." },
         { status: 404 }
@@ -95,7 +92,7 @@ export async function POST(
       return NextResponse.json({
         title: section?.title ?? lesson.unitTitle,
         simplified: simplifyTextForLearner(raw),
-        note: "Plain-English reading support generated directly from your tutor's content without altering academic meaning.",
+        note: "A short rule-based reading aid. Check it against the original; wording and meaning may change.",
       });
     }
 
@@ -137,7 +134,7 @@ export async function POST(
     return NextResponse.json({
       language: chosen,
       status: "architecture-ready",
-      message: `Structured JSON translation adapter ready for ${chosen}. Connect an LLM translation key (e.g. OPENAI_API_KEY) to translate section fields dynamically while preserving UK statutory terms and citation keys.`,
+      message: `Translation to ${chosen} is not available yet. No content has been translated.`,
       translatableFieldCount: lesson.sectionsJson.length * 4,
     });
 

@@ -16,3 +16,5 @@ out/
 
 # Logs
 npm-debug.log*
+# TypeScript incremental cache
+*.tsbuildinfo

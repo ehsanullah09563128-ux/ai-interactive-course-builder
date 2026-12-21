@@ -4,19 +4,17 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { lessonProgress, lessons } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
-import { SEED_LESSONS } from "@/db/seed-data";
 import {
   LEARNER_COOKIE,
   learnerCookieOptions,
   resolveLearnerSession,
 } from "@/lib/auth";
-import { getAuthenticatedUser } from "@/lib/authorization";
+import { latestQuizResults } from "@/lib/quiz-results";
+import { redactQuizAnswers } from "@/lib/quiz-assessment";
+import { canListLesson } from "@/lib/lesson-access";
+import { getAuthenticatedUser, getEnrolledCourseIds } from "@/lib/authorization";
 
 export const dynamic = "force-dynamic";
-
-// Identify official demo lessons by their seeded slugs.
-// This also recognises demo lessons already present in the database.
-const demoLessonSlugs = new Set(SEED_LESSONS.map((lesson) => lesson.slug));
 
 export async function GET(req: Request) {
   try {
@@ -33,6 +31,7 @@ export async function GET(req: Request) {
       .select({
         id: lessons.id,
         slug: lessons.slug,
+      courseId: lessons.courseId,
         qualificationTitle: lessons.qualificationTitle,
         levelBadge: lessons.levelBadge,
         awardingBody: lessons.awardingBody,
@@ -52,16 +51,9 @@ export async function GET(req: Request) {
       .from(lessons)
       .orderBy(desc(lessons.updatedAt));
 
-    // Tutors can access their own lessons AND official shared demo lessons.
-    // Learners and guests can access published lessons only.
-    const accessibleRows =
-      user?.role === "tutor"
-        ? rows.filter(
-            (lesson) =>
-              lesson.authorId === user.id ||
-              demoLessonSlugs.has(lesson.slug)
-          )
-        : rows.filter((lesson) => lesson.status === "published");
+    // Apply the same private-course policy as the lesson and progress endpoints.
+    const enrolled = await getEnrolledCourseIds(user);
+    const accessibleRows = rows.filter((lesson) => canListLesson(lesson, user, enrolled));
 
     const filtered = accessibleRows.filter((lesson) => {
       if (level && level !== "all" && lesson.levelBadge !== level) {
@@ -115,21 +107,24 @@ export async function GET(req: Request) {
       visibleProgressRows.map((progress) => [progress.lessonId, progress])
     );
 
+    const graded = await latestQuizResults(user?.role === "learner" ? user.id : undefined, accessibleRows);
     const lessonsWithProgress = filtered.map((lesson) => {
       const prog = progressMap.get(lesson.id);
+      const quiz = graded.get(lesson.id);
 
       const { authorId, ...safeLesson } = lesson;
 
       return {
         ...safeLesson,
+        sectionsJson: user?.role === "learner" ? redactQuizAnswers(safeLesson.sectionsJson) : safeLesson.sectionsJson,
         progress: prog
           ? {
               completionPercent: prog.completionPercent,
               isCompleted: prog.isCompleted,
               completedCount: prog.completedSectionIds.length,
               totalSections: lesson.sectionsJson.length,
-              quizScore: prog.quizScore,
-              quizTotal: prog.quizTotal,
+              quizScore: quiz?.score ?? 0,
+              quizTotal: quiz?.total ?? 0,
               currentSectionIndex: prog.currentSectionIndex,
               unlockedIndex: prog.unlockedIndex,
             }
@@ -152,15 +147,8 @@ export async function GET(req: Request) {
       0
     );
 
-    const totalQuizScore = visibleProgressRows.reduce(
-      (sum, progress) => sum + (progress.quizScore || 0),
-      0
-    );
-
-    const totalQuizPossible = visibleProgressRows.reduce(
-      (sum, progress) => sum + (progress.quizTotal || 0),
-      0
-    );
+    const totalQuizScore = Array.from(graded.values()).reduce((sum, quiz) => sum + quiz.score, 0);
+    const totalQuizPossible = Array.from(graded.values()).reduce((sum, quiz) => sum + quiz.total, 0);
 
     const overallProgressPercent =
       totalLessons > 0

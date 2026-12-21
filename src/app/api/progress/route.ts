@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 import { desc, eq } from "drizzle-orm";
+import { latestQuizResults } from "@/lib/quiz-results";
+import { canListLesson } from "@/lib/lesson-access";
+import { getAuthenticatedUser, getEnrolledCourseIds } from "@/lib/authorization";
 import { db } from "@/db";
 import { lessonProgress, lessons } from "@/db/schema";
 import { ensureSeeded } from "@/db/seed";
@@ -11,16 +14,21 @@ export async function GET() {
   try {
     await ensureSeeded();
     const session = await resolveLearnerSession();
-    const allLessons = await db.select().from(lessons).orderBy(desc(lessons.updatedAt));
+    const user = await getAuthenticatedUser();
+    const rowsForAccess = await db.select().from(lessons).orderBy(desc(lessons.updatedAt));
+    const enrolled = await getEnrolledCourseIds(user);
+    const allLessons = rowsForAccess.filter((lesson) => canListLesson(lesson, user, enrolled));
     const rows = await db
       .select()
       .from(lessonProgress)
       .where(eq(lessonProgress.sessionKey, session.sessionKey));
 
     const map = new Map(rows.map((r) => [r.lessonId, r]));
+    const graded = await latestQuizResults(user?.role === "learner" ? user.id : undefined, allLessons);
 
     const items = allLessons.map((lesson) => {
       const p = map.get(lesson.id);
+      const quiz = graded.get(lesson.id);
       const totalSections = lesson.sectionsJson.length;
       const totalActivities = lesson.sectionsJson.filter((s) => s.isAiGenerated).length;
       const completedActivities = p
@@ -72,8 +80,8 @@ export async function GET() {
               unlockedIndex: p.unlockedIndex,
               currentSectionIndex: p.currentSectionIndex,
               completedActivities,
-              quizScore: p.quizScore,
-              quizTotal: p.quizTotal,
+              quizScore: quiz?.score ?? 0,
+              quizTotal: quiz?.total ?? 0,
               completionPercent: p.completionPercent,
               isCompleted: p.isCompleted,
               masteredFlashcards,
@@ -86,8 +94,8 @@ export async function GET() {
               unlockedIndex: 0,
               currentSectionIndex: 0,
               completedActivities: 0,
-              quizScore: 0,
-              quizTotal: 0,
+              quizScore: quiz?.score ?? 0,
+              quizTotal: quiz?.total ?? 0,
               completionPercent: 0,
               isCompleted: false,
               masteredFlashcards: 0,

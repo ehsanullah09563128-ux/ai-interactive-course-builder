@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -61,7 +63,8 @@ export function CourseHubClient({
 }: {
   initialLessons: LessonWithProgress[];
 }) {
-  const { viewMode } = useAppContext();
+  const { viewMode: selectedView, user } = useAppContext();
+  const viewMode = user?.role === "tutor" ? selectedView : "learner";
   const [lessons, setLessons] = useState<LessonWithProgress[]>(initialLessons);
   const [summary, setSummary] = useState<ProgressSummary>({
     totalLessons: initialLessons.length,
@@ -79,7 +82,6 @@ export function CourseHubClient({
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const loadLessons = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch("/api/lessons", { cache: "no-store" });
       if (res.ok) {
@@ -144,7 +146,7 @@ export function CourseHubClient({
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="emerald" className="px-3 py-1">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                Zero Invented Academic Content
+                Tutor Review Required
               </Badge>
               <Badge variant="default" className="px-3 py-1 font-mono text-[11px]">
                 Structured JSON · Not HTML/PDF
@@ -160,23 +162,19 @@ export function CourseHubClient({
 
             <p className="max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg dark:text-slate-300">
               Paste your tutor-written Word lecture for any Learning Outcome and Assessment
-              Criterion. QualCraft AI preserves your exact academic text while transforming it
-              into flip cards, timelines, hotspots, flashcards, quizzes, and progressive checks.
+              Criterion. Create interactive practice activities from your notes and review them before publishing.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Button asChild size="lg">
-                <Link href="/create">
-                  <Sparkles className="h-4.5 w-4.5" />
-                  Paste Lecture &amp; Build
-                </Link>
-              </Button>
-              <Button asChild size="lg" variant="outline">
+              {user?.role === "tutor" && <Button asChild size="lg">
+                <Link href="/create"><Sparkles className="h-4.5 w-4.5" /> Paste Lecture &amp; Build</Link>
+              </Button>}
+              {lessons.length > 0 && <Button asChild size="lg" variant="outline">
                 <Link href={`/learn/${featuredSlug}`}>
                   <Play className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  Experience Demo Lesson
+                  Open Lesson
                 </Link>
-              </Button>
+              </Button>}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -202,7 +200,7 @@ export function CourseHubClient({
             className="relative"
           >
             <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xl shadow-indigo-950/8 dark:border-slate-700/80 dark:bg-slate-900">
-              <img
+              <Image unoptimized width={800} height={450}
                 src="/images/hero-learning.png"
                 alt="Static lecture notes transforming into interactive flashcards, quiz cards, and progress indicators"
                 className="aspect-[16/11] w-full object-cover"
@@ -215,7 +213,7 @@ export function CourseHubClient({
               </span>
               <div className="leading-tight">
                 <p className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                  99.5% Verbatim Fidelity
+                  Tutor review required
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Original tutor wording intact
@@ -380,14 +378,11 @@ export function CourseHubClient({
               {loading ? "Loading lessons..." : "No matching lessons found"}
             </h3>
             <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
-              Try clearing your filters or paste a UK qualification lecture note to build your
-              next interactive lesson in seconds.
+              Sign in and ask your administrator about course enrolment, or clear your filters.
             </p>
-            <Button asChild className="mt-5">
-              <Link href="/create">
-                <Sparkles className="h-4 w-4" /> Create Lesson
-              </Link>
-            </Button>
+            {user?.role === "tutor" && <Button asChild className="mt-5">
+              <Link href="/create"><Sparkles className="h-4 w-4" /> Create Lesson</Link>
+            </Button>}
           </div>
         ) : (
           <div className="grid gap-6 md:grid-cols-2">
@@ -404,7 +399,7 @@ export function CourseHubClient({
                   className="group flex flex-col overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-[0_2px_12px_rgba(15,23,42,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-300/80 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-700"
                 >
                   <div className="relative h-44 w-full overflow-hidden bg-slate-100 dark:bg-slate-800">
-                    <img
+                    <Image unoptimized width={800} height={450}
                       src={lesson.coverImage || "/images/unit-health-safety.png"}
                       alt={lesson.unitTitle}
                       className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
@@ -425,7 +420,7 @@ export function CourseHubClient({
                     </div>
                     <div className="absolute right-3.5 top-3.5">
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600/92 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-white shadow-xs">
-                        <ShieldCheck className="h-3 w-3" /> {lesson.fidelityScore}% verbatim
+                        <ShieldCheck className="h-3 w-3" /> Tutor review required
                       </span>
                     </div>
                     <div className="absolute bottom-3 left-4 right-4">
@@ -532,8 +527,7 @@ export function CourseHubClient({
             Preserves Academic Content
           </h3>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-            Unlike generic AI rewriters, every explanation, definition, law, and case study comes
-            straight from the tutor&apos;s pasted notes — traceable via verbatim source inspection.
+            Tutor notes are available for comparison. Review generated content and activities for accuracy before publishing.
           </p>
         </div>
 
@@ -578,7 +572,7 @@ export function CourseHubClient({
               {[
                 { icon: Sparkles, label: "Simpler English" },
                 { icon: Headphones, label: "Voice Narration" },
-                { icon: MessageSquareText, label: "Grounded AI Tutor" },
+                { icon: MessageSquareText, label: "Search tutor notes" },
                 { icon: Eye, label: "Dyslexia / A11y Mode" },
                 { icon: Globe, label: "Welsh / Multilingual Hook" },
               ].map((feat) => {
@@ -595,11 +589,9 @@ export function CourseHubClient({
               })}
             </div>
           </div>
-          <Button asChild variant="emerald" className="shrink-0">
-            <Link href="/create">
-              Start Building <ArrowRight className="h-4 w-4" />
-            </Link>
-          </Button>
+          {user?.role === "tutor" && <Button asChild variant="emerald" className="shrink-0">
+            <Link href="/create">Start Building <ArrowRight className="h-4 w-4" /></Link>
+          </Button>}
         </div>
       </section>
     </main>

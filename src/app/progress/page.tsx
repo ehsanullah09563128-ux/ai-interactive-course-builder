@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -81,7 +83,6 @@ export default function ProgressPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch("/api/progress", { cache: "no-store" });
       if (res.ok) {
@@ -215,7 +216,7 @@ export default function ProgressPage() {
                     className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs md:flex-row md:items-center md:justify-between dark:border-slate-800 dark:bg-slate-900"
                   >
                     <div className="flex items-start gap-4">
-                      <img
+                      <Image unoptimized width={800} height={450}
                         src={lesson.coverImage}
                         alt={lesson.unitTitle}
                         className="hidden h-16 w-24 shrink-0 rounded-xl object-cover sm:block"
@@ -231,7 +232,7 @@ export default function ProgressPage() {
                             </Badge>
                           )}
                           <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
-                            <ShieldCheck className="h-3 w-3" /> {lesson.fidelityScore}% verbatim
+                            <ShieldCheck className="h-3 w-3" /> Tutor review required
                           </span>
                         </div>
                         <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
