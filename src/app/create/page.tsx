@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -38,7 +40,7 @@ const ALL_ACTIVITY_SUBTYPES: ActivitySubtype[] = [
 
 const PIPELINE_STEPS = [
   "Parsing headings, definitions, examples & statutory clauses…",
-  "Locking verbatim academic content (zero hallucination check)…",
+  "Organising source material for tutor review…",
   "Selecting interactive components (flip cards, tabs, timelines)…",
   "Generating flashcards, activities & per-distractor MCQ feedback…",
   "Saving typed structured JSON lesson to PostgreSQL…",
@@ -66,7 +68,6 @@ export default function CreateLessonPage() {
   const [sourceLecture, setSourceLecture] = useState("");
   const [coverImage, setCoverImage] = useState("/images/unit-adult-care.png");
 
-  const [strictVerbatimMode, setStrictVerbatimMode] = useState(true);
   const [includeFlashcards, setIncludeFlashcards] = useState(true);
   const [includeQuiz, setIncludeQuiz] = useState(true);
   const [includeKnowledgeCheck, setIncludeKnowledgeCheck] = useState(true);
@@ -79,7 +80,7 @@ export default function CreateLessonPage() {
     "matching",
     "true-false",
   ]);
-  const [publishStatus, setPublishStatus] = useState<"published" | "draft">("published");
+  const [publishStatus, setPublishStatus] = useState<"published" | "draft">("draft");
 
   const [error, setError] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -162,7 +163,6 @@ export default function CreateLessonPage() {
             assessmentCriterion,
             sourceLecture,
             coverImage,
-            strictVerbatimMode,
             preferredActivities,
             includeFlashcards,
             includeQuiz,
@@ -209,11 +209,11 @@ export default function CreateLessonPage() {
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400">
               Paste your existing Microsoft Word lecture notes for one Assessment Criterion. Zero
-              HTML required — original academic wording is strictly preserved.
+              HTML required — review all generated content before publishing.
             </p>
           </div>
           <Badge variant="emerald" className="px-3 py-1.5">
-            <ShieldCheck className="h-4 w-4" /> Strict Fidelity Mode Active
+            <ShieldCheck className="h-4 w-4" /> Tutor review required
           </Badge>
         </div>
 
@@ -381,21 +381,8 @@ export default function CreateLessonPage() {
                 Transformation Rules
               </h2>
 
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 dark:border-emerald-900 dark:bg-emerald-950/35">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                    Preserve Original Content
-                  </span>
-                  <Switch
-                    checked={strictVerbatimMode}
-                    onCheckedChange={setStrictVerbatimMode}
-                    aria-label="Preserve original academic content"
-                  />
-                </div>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-emerald-800/90 dark:text-emerald-300/90">
-                  AI will NOT invent academic facts — it only formats your notes and generates
-                  practice activities, flashcards, reflections, and quizzes.
-                </p>
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/35 dark:text-emerald-200">
+                This rule-based builder creates a starting point from your notes. Review the content and every answer before publishing; accuracy and source coverage are not guaranteed.
               </div>
 
               <div className="space-y-2.5">
@@ -505,7 +492,7 @@ export default function CreateLessonPage() {
                           : "border-slate-200 opacity-80 hover:opacity-100 dark:border-slate-700"
                       )}
                     >
-                      <img src={c.url} alt={c.label} className="h-12 w-full object-cover" />
+                      <Image unoptimized width={800} height={450} src={c.url} alt={c.label} className="h-12 w-full object-cover" />
                       <p className="truncate px-2 py-1 text-[10px] font-semibold text-slate-700 dark:text-slate-300">
                         {c.label}
                       </p>

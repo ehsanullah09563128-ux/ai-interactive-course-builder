@@ -34,6 +34,7 @@ import {
 } from "@/types/lesson";
 import { extractPlainTextFromSection } from "@/lib/ai-engine";
 import { cn } from "@/lib/utils";
+import { useAppContext } from "@/components/providers";
 import { ThemeToggle } from "@/components/navbar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -48,13 +49,6 @@ import {
 } from "@/components/ui/dialog";
 import { SectionIcon, SectionRenderer } from "@/components/sections/section-renderer";
 
-interface SimpleLessonLink {
-  id: string;
-  slug: string;
-  unitCode: string;
-  unitTitle: string;
-}
-
 export default function LearnLessonPage({
   params,
 }: {
@@ -62,19 +56,23 @@ export default function LearnLessonPage({
 }) {
   const { slug } = use(params);
   const searchParams = useSearchParams();
-  const isTutorPreview = searchParams.get("preview") === "1";
+  const { user } = useAppContext();
+  const isTutorPreview = searchParams.get("preview") === "1" && user?.role === "tutor";
 
   const [lesson, setLesson] = useState<LessonRecord | null>(null);
-  const [nextLesson, setNextLesson] = useState<SimpleLessonLink | null>(null);
   const [progress, setProgress] = useState<LessonProgressRecord | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [currentIdx, setCurrentIdx] = useState(0);
   const [direction, setDirection] = useState(1);
-  const [unlockAllPreview, setUnlockAllPreview] = useState(isTutorPreview);
+  const [unlockAllPreview, setUnlockAllPreview] = useState(searchParams.get("preview") === "1");
   const [roadmapOpen, setRoadmapOpen] = useState(false);
   const [celebrating, setCelebrating] = useState(false);
   const [savingProgress, setSavingProgress] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [verifiedQuiz, setVerifiedQuiz] = useState<{score: number; total: number} | null>(null);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const pendingSaves = useRef(0);
 
   // Future-ready AI Learning Tools state
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -95,7 +93,7 @@ export default function LearnLessonPage({
   >([
     {
       role: "ai",
-      text: "Ask me anything about this Assessment Criterion. I answer strictly by quoting your tutor's original lecture notes — zero invented academic content.",
+      text: "Ask about this assessment criterion. This source-search tool finds relevant sentences in the tutor notes; it is not an AI tutor.",
     },
   ]);
 
@@ -105,7 +103,6 @@ export default function LearnLessonPage({
   const stageTopRef = useRef<HTMLDivElement>(null);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
     try {
       const lessonRes = await fetch(`/api/lessons/${slug}`, { cache: "no-store" });
       if (!lessonRes.ok) {
@@ -116,10 +113,7 @@ export default function LearnLessonPage({
       const loaded: LessonRecord = lessonJson.lesson;
       setLesson(loaded);
 
-      const [progRes, listRes] = await Promise.all([
-        fetch(`/api/progress/${loaded.id}`, { cache: "no-store" }),
-        fetch(`/api/lessons`, { cache: "no-store" }),
-      ]);
+      const progRes = await fetch(`/api/progress/${loaded.id}`, { cache: "no-store" });
 
       if (progRes.ok) {
         const progJson = await progRes.json();
@@ -132,24 +126,13 @@ export default function LearnLessonPage({
         setCurrentIdx(startIdx);
       }
 
-      if (listRes.ok) {
-        const listJson = await listRes.json();
-        const all: LessonRecord[] = (listJson.lessons ?? []).filter(
-          (l: LessonRecord) => l.status === "published"
-        );
-        const curPos = all.findIndex((l) => l.id === loaded.id);
-        if (all.length > 1) {
-          const next = all[(curPos + 1) % all.length];
-          if (next && next.id !== loaded.id) {
-            setNextLesson({
-              id: next.id,
-              slug: next.slug,
-              unitCode: next.unitCode,
-              unitTitle: next.unitTitle,
-            });
-          }
-        }
-      }
+      const gradedResponse = await fetch(`/api/lessons/${loaded.id}/quiz`, { cache: "no-store" });
+      if (gradedResponse.ok) {
+        const graded = await gradedResponse.json();
+        setVerifiedQuiz(graded.submissions?.[0] ?? null);
+      } else setVerifiedQuiz(null);
+
+
     } finally {
       setLoading(false);
     }
@@ -169,33 +152,35 @@ export default function LearnLessonPage({
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
-    setSpeaking(false);
-    setSimplifiedResult("");
   }, [currentIdx]);
 
   const persistProgress = useCallback(
-    async (
-      lessonId: string,
-      patch: Partial<LessonProgressRecord>
-    ): Promise<LessonProgressRecord | null> => {
+    async (lessonId: string, patch: Partial<LessonProgressRecord>): Promise<LessonProgressRecord | null> => {
+      // Studio preview must never alter real learner progress.
+      if (isTutorPreview) return {} as LessonProgressRecord;
+      pendingSaves.current++;
       setSavingProgress(true);
-      try {
+      const task = saveQueue.current.then(async () => {
         const res = await fetch(`/api/progress/${lessonId}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patch),
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
         });
-        if (res.ok) {
-          const data = await res.json();
-          setProgress(data.progress);
-          return data.progress;
-        }
+        if (!res.ok) throw new Error("Progress could not be saved.");
+        return (await res.json()).progress as LessonProgressRecord;
+      });
+      saveQueue.current = task.then(() => undefined, () => undefined);
+      try {
+        const saved = await task;
+        setProgress(saved);
+        setSaveError("");
+        return saved;
+      } catch {
+        setSaveError("Progress could not be saved. Check your connection and try again.");
+        return null;
       } finally {
-        setSavingProgress(false);
+        pendingSaves.current--;
+        if (pendingSaves.current === 0) setSavingProgress(false);
       }
-      return null;
-    },
-    []
+    }, [isTutorPreview]
   );
 
   if (loading) {
@@ -223,7 +208,10 @@ export default function LearnLessonPage({
   const totalSections = sections.length;
   const activeSection = sections[Math.min(currentIdx, totalSections - 1)];
   const completedSet = new Set(progress.completedSectionIds ?? []);
-  const unlockedIndex = unlockAllPreview
+  const visibleQuizScore = isTutorPreview ? progress.quizScore : (verifiedQuiz?.score ?? 0);
+  const visibleQuizTotal = isTutorPreview ? progress.quizTotal : (verifiedQuiz?.total ?? 0);
+  const effectiveUnlockAll = isTutorPreview && unlockAllPreview;
+  const unlockedIndex = effectiveUnlockAll
     ? totalSections - 1
     : Math.max(progress.unlockedIndex ?? 0, completedSet.size);
 
@@ -237,8 +225,10 @@ export default function LearnLessonPage({
 
   function goToStep(idx: number) {
     if (idx < 0 || idx >= totalSections) return;
-    if (!unlockAllPreview && idx > unlockedIndex) return;
+    if (!effectiveUnlockAll && idx > unlockedIndex) return;
     setDirection(idx >= currentIdx ? 1 : -1);
+    setSpeaking(false);
+    setSimplifiedResult("");
     setCurrentIdx(idx);
     setCelebrating(false);
     setRoadmapOpen(false);
@@ -268,16 +258,22 @@ export default function LearnLessonPage({
       isCompleted: nextCompleted.length >= totalSections,
     });
 
-    await persistProgress(lesson.id, {
+    const saved = await persistProgress(lesson.id, {
       completedSectionIds: nextCompleted,
       unlockedIndex: nextUnlocked,
       currentSectionIndex: nextStep,
     });
 
+    if (!saved) {
+      setProgress(progress);
+      return;
+    }
     if (isLast) {
       setCelebrating(true);
     } else {
       setDirection(1);
+      setSpeaking(false);
+      setSimplifiedResult("");
       setCurrentIdx(nextStep);
       stageTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -308,8 +304,8 @@ export default function LearnLessonPage({
       unlockedIndex: nextUnlocked,
     });
     void persistProgress(lesson.id, {
-      activityResults: nextResults,
-      completedSectionIds: nextCompleted,
+      activityResults: { [sectionId]: attempt },
+      completedSectionIds: [sectionId],
       unlockedIndex: nextUnlocked,
     });
   }
@@ -339,17 +335,25 @@ export default function LearnLessonPage({
       quizTotal: maxScore,
     });
     void persistProgress(lesson.id, {
-      activityResults: nextResults,
-      completedSectionIds: nextCompleted,
+      activityResults: { [sectionId]: attempt },
+      completedSectionIds: [sectionId],
       unlockedIndex: nextUnlocked,
       quizScore: score,
       quizTotal: maxScore,
     });
   }
 
-  function handleReflectionSave(sectionId: string, text: string) {
-    if (!lesson || !progress) return;
-    const nextRefl = { ...(progress.reflections || {}), [sectionId]: text };
+  async function handleQuizSubmit(sectionId: string, answers: Record<string, string>) {
+    if (!lesson) throw new Error("Lesson not loaded.");
+    const response = await fetch(`/api/lessons/${lesson.id}/quiz`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sectionId, answers }) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Unable to submit quiz.");
+    setVerifiedQuiz(data.submission as { score: number; total: number });
+    return data.submission as { score: number; total: number };
+  }
+
+  async function handleReflectionSave(sectionId: string, text: string): Promise<boolean> {
+    if (!lesson || !progress) return false;
     const nextResults = {
       ...(progress.activityResults || {}),
       [sectionId]: {
@@ -361,15 +365,15 @@ export default function LearnLessonPage({
         attemptedAt: new Date().toISOString(),
       },
     };
-    setProgress({ ...progress, reflections: nextRefl, activityResults: nextResults });
-    void persistProgress(lesson.id, { reflections: nextRefl, activityResults: nextResults });
+    const saved = await persistProgress(lesson.id, { reflections: { [sectionId]: text }, activityResults: { [sectionId]: nextResults[sectionId] } });
+    return saved !== null;
   }
 
   function handleFlashcardMastery(cardId: string, status: "got-it" | "review") {
     if (!lesson || !progress) return;
     const next = { ...(progress.flashcardMastery || {}), [cardId]: status };
     setProgress({ ...progress, flashcardMastery: next });
-    void persistProgress(lesson.id, { flashcardMastery: next });
+    void persistProgress(lesson.id, { flashcardMastery: { [cardId]: status } });
   }
 
   function toggleVoiceNarration() {
@@ -450,7 +454,15 @@ export default function LearnLessonPage({
   async function handleResetProgress() {
     if (!lesson) return;
     if (!window.confirm("Reset your progress for this lesson?")) return;
-    await fetch(`/api/progress/${lesson.id}`, { method: "DELETE" });
+    if (isTutorPreview) {
+      setProgress({ ...progress!, completedSectionIds: [], unlockedIndex: 0, currentSectionIndex: 0, activityResults: {}, quizScore: 0, quizTotal: 0, completionPercent: 0, isCompleted: false, reflections: {}, flashcardMastery: {}, timeSpentSeconds: 0 });
+      setCurrentIdx(0);
+      setCelebrating(false);
+      return;
+    }
+    await saveQueue.current;
+    const response = await fetch(`/api/progress/${lesson.id}`, { method: "DELETE" }).catch(() => null);
+    if (!response?.ok) { setSaveError("Could not reset progress. Please try again."); return; }
     setCurrentIdx(0);
     setCelebrating(false);
     await loadData();
@@ -466,7 +478,7 @@ export default function LearnLessonPage({
       {sections.map((sec, idx) => {
         const done = completedSet.has(sec.id);
         const current = idx === currentIdx && !celebrating;
-        const locked = !unlockAllPreview && idx > unlockedIndex;
+        const locked = !effectiveUnlockAll && idx > unlockedIndex;
         const meta = SECTION_TYPE_META[sec.type];
         return (
           <button
@@ -533,7 +545,7 @@ export default function LearnLessonPage({
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold">
               <Eye className="h-3.5 w-3.5" />
-              Tutor Learner-View Preview — experience the lesson exactly as students see it.
+              Tutor preview — progress is not saved.
             </span>
             <div className="flex items-center gap-3">
               <label className="flex cursor-pointer items-center gap-1.5 font-medium">
@@ -609,7 +621,7 @@ export default function LearnLessonPage({
               {sections.map((s, idx) => {
                 const done = completedSet.has(s.id);
                 const cur = idx === currentIdx && !celebrating;
-                const locked = !unlockAllPreview && idx > unlockedIndex;
+                const locked = !effectiveUnlockAll && idx > unlockedIndex;
                 return (
                   <button
                     key={s.id}
@@ -635,9 +647,9 @@ export default function LearnLessonPage({
 
           {/* Right Tools */}
           <div className="flex items-center gap-2">
-            {progress.quizTotal > 0 && (
+            {visibleQuizTotal > 0 && (
               <Badge variant="emerald" className="hidden font-mono sm:inline-flex">
-                Quiz {progress.quizScore}/{progress.quizTotal}
+                Quiz {visibleQuizScore}/{visibleQuizTotal}
               </Badge>
             )}
             <button
@@ -764,21 +776,15 @@ export default function LearnLessonPage({
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                   <p className="text-[11px] font-medium text-slate-500">Quiz Score</p>
                   <p className="mt-1 font-display text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">
-                    {progress.quizTotal > 0
-                      ? `${Math.round((progress.quizScore / progress.quizTotal) * 100)}%`
+                    {visibleQuizTotal > 0
+                      ? `${Math.round((visibleQuizScore / visibleQuizTotal) * 100)}%`
                       : "Done"}
                   </p>
                 </div>
               </div>
 
               <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-                {nextLesson && (
-                  <Button asChild size="lg" variant="emerald">
-                    <Link href={`/learn/${nextLesson.slug}`}>
-                      Next: {nextLesson.unitCode} <ArrowRight className="h-4.5 w-4.5" />
-                    </Link>
-                  </Button>
-                )}
+
                 <Button asChild size="lg" variant="outline">
                   <Link href="/progress">View Progress Dashboard</Link>
                 </Button>
@@ -806,14 +812,15 @@ export default function LearnLessonPage({
                     estimatedMinutes: lesson.estimatedMinutes,
                     coverImage: lesson.coverImage,
                     fidelityScore: lesson.fidelityScore,
-                    quizScore: progress.quizScore,
-                    quizTotal: progress.quizTotal,
+                    quizScore: visibleQuizScore,
+                    quizTotal: visibleQuizTotal,
                     completedActivities: completedActivitiesCount,
                   }}
                   reflectionValue={progress.reflections?.[activeSection.id] ?? ""}
                   flashcardMastery={progress.flashcardMastery ?? {}}
                   onActivityComplete={handleActivityDone}
                   onQuizComplete={handleQuizDone}
+                  onQuizSubmit={user?.role === "learner" ? handleQuizSubmit : undefined}
                   onReflectionSave={handleReflectionSave}
                   onFlashcardMastery={handleFlashcardMastery}
                 />
@@ -823,6 +830,7 @@ export default function LearnLessonPage({
         </main>
       </div>
 
+      {saveError && <div role="alert" className="fixed bottom-20 right-4 z-50 rounded-lg bg-rose-700 p-3 text-sm text-white shadow-lg">{saveError}</div>}
       {/* Bottom Sticky Progressive Navigation Bar */}
       {!celebrating && activeSection && (
         <footer className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-200/90 bg-white/92 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/92">
@@ -843,7 +851,7 @@ export default function LearnLessonPage({
                 </span>
               ) : activeSection.isAiGenerated && !isCurrentInteractiveDone ? (
                 <span className="text-slate-500 dark:text-slate-400">
-                  Try the interactive check above, then continue to unlock step{" "}
+                  Practice is optional. Continue to unlock step{" "}
                   {Math.min(currentIdx + 2, totalSections)}
                 </span>
               ) : (
@@ -941,7 +949,7 @@ export default function LearnLessonPage({
           <div className="mb-4 grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1 text-xs font-semibold dark:bg-slate-800">
             {[
               { id: "simplify", label: "Simpler", icon: Sparkles },
-              { id: "tutor", label: "AI Tutor", icon: MessageSquareText },
+              { id: "tutor", label: "Search notes", icon: MessageSquareText },
               { id: "a11y", label: "Access", icon: Eye },
               { id: "translate", label: "Translate", icon: Globe },
             ].map((t) => {

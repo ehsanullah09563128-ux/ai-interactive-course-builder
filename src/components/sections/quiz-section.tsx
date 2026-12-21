@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Award,
@@ -21,6 +21,7 @@ import type {
   ReflectionData,
 } from "@/types/lesson";
 import { cn, countWords } from "@/lib/utils";
+import { allQuestionsChecked } from "@/lib/practice-validation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -38,9 +39,19 @@ function QuestionCard({
   onSelect: (optionId: string) => void;
   onCheck: () => void;
 }) {
-  const selectedOpt = question.options.find((o) => o.id === selectedOptionId);
+  // Older lessons may contain duplicate text with conflicting correctness.
+  // Prefer the correct option and never present indistinguishable choices.
+  const correctTexts = new Set(question.options.filter((o) => o.isCorrect).map((o) => o.text.trim().toLowerCase()));
+  const seen = new Set<string>();
+  const options = question.options.filter((o) => {
+    const text = o.text.trim().toLowerCase();
+    if (seen.has(text) || (!o.isCorrect && correctTexts.has(text))) return false;
+    seen.add(text);
+    return true;
+  });
+  const selectedOpt = options.find((o) => o.id === selectedOptionId);
   const isCorrect = !!selectedOpt?.isCorrect;
-  const distractors = question.options.filter((o) => !o.isCorrect);
+  const distractors = options.filter((o) => !o.isCorrect);
 
   return (
     <div className="space-y-4">
@@ -71,7 +82,7 @@ function QuestionCard({
       </h4>
 
       <div className="space-y-2.5">
-        {question.options.map((opt, idx) => {
+        {options.map((opt, idx) => {
           const isSelected = selectedOptionId === opt.id;
           const letter = String.fromCharCode(65 + idx);
           return (
@@ -258,13 +269,6 @@ export function QuizSection({
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>({});
   const [finished, setFinished] = useState(false);
 
-  useEffect(() => {
-    setQIdx(0);
-    setSelections({});
-    setCheckedMap({});
-    setFinished(false);
-  }, [data.questions]);
-
   const total = data.questions.length;
   if (total === 0) {
     return (
@@ -275,6 +279,7 @@ export function QuizSection({
   }
 
   const current = data.questions[Math.min(qIdx, total - 1)];
+  const allChecked = allQuestionsChecked(data.questions.map((q) => q.id), checkedMap);
   const score = data.questions.filter((q) => {
     const sel = selections[q.id];
     return q.options.find((o) => o.id === sel)?.isCorrect;
@@ -401,7 +406,9 @@ export function QuizSection({
               <Button
                 size="sm"
                 variant="emerald"
+                disabled={!allChecked}
                 onClick={() => {
+                  if (!allChecked) return;
                   onComplete?.(score, total);
                   setFinished(true);
                 }}
@@ -424,21 +431,18 @@ export function ReflectionSection({
 }: {
   data: ReflectionData;
   initialValue?: string;
-  onSave?: (text: string) => void;
+  onSave?: (text: string) => Promise<boolean>;
 }) {
   const [text, setText] = useState(initialValue);
   const [savedNotice, setSavedNotice] = useState(false);
   const [checkedRubric, setCheckedRubric] = useState<Record<number, boolean>>({});
 
-  useEffect(() => {
-    setText(initialValue);
-  }, [initialValue]);
-
   const words = countWords(text);
   const suggested = data.minWordsSuggested ?? 30;
 
-  function handleSave() {
-    onSave?.(text);
+  async function handleSave() {
+    setSavedNotice(false);
+    if (!onSave || !(await onSave(text))) return;
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
   }

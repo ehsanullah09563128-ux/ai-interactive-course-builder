@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { ThemeProvider } from "next-themes";
 import { TooltipProvider } from "@radix-ui/react-tooltip";
 import type { UserSummary } from "@/types/lesson";
@@ -30,6 +31,7 @@ export function useAppContext() {
 }
 
 function AppStateProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [user, setUser] = useState<UserSummary | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [viewMode, setViewModeState] = useState<"tutor" | "learner">("tutor");
@@ -50,7 +52,10 @@ function AppStateProvider({ children }: { children: React.ReactNode }) {
         const data = await res.json();
         setUser(data.user ?? null);
         if (data.user?.role) {
-          setViewModeState(data.user.role);
+          setViewModeState(data.user.role === "tutor" ? "tutor" : "learner");
+        } else {
+          const saved = window.localStorage.getItem("qualcraft_view_mode");
+          if (saved === "tutor" || saved === "learner") setViewModeState(saved);
         }
       }
     } catch {
@@ -61,21 +66,32 @@ function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    const response = await fetch("/api/auth/logout", { method: "POST" });
+    if (!response.ok) throw new Error("Sign out failed. Please try again.");
     setUser(null);
-  }, []);
+    router.push("/");
+    router.refresh();
+  }, [router]);
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem("qualcraft_view_mode");
-      if (saved === "tutor" || saved === "learner") {
-        setViewModeState(saved);
-      }
-    } catch {
-      // ignore
-    }
-    void refreshUser();
-  }, [refreshUser]);
+    let cancelled = false;
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then(async (res) => res.ok ? res.json() : null)
+      .then((data) => {
+        if (cancelled || !data) return;
+        setUser(data.user ?? null);
+        if (data.user?.role) setViewModeState(data.user.role === "tutor" ? "tutor" : "learner");
+        else {
+          try {
+            const saved = window.localStorage.getItem("qualcraft_view_mode");
+            if (saved === "tutor" || saved === "learner") setViewModeState(saved);
+          } catch { /* storage may be unavailable */ }
+        }
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setAuthLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   return (
     <AppContext.Provider

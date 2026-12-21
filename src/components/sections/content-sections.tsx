@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -100,7 +102,7 @@ export function IntroductionSection({
           </div>
           {coverImage && (
             <div className="hidden overflow-hidden rounded-xl border border-white/20 bg-white/10 shadow-md md:block">
-              <img
+              <Image unoptimized width={800} height={450}
                 src={coverImage}
                 alt={qualificationTitle ?? "Lesson visual"}
                 className="aspect-[4/3] w-full object-cover"
@@ -977,7 +979,7 @@ export function RealWorldScenarioSection({ data }: { data: RealWorldScenarioData
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
         {data.imageUrl && (
           <div className="relative h-48 w-full overflow-hidden bg-slate-100 sm:h-56 dark:bg-slate-800">
-            <img
+            <Image unoptimized width={800} height={450}
               src={data.imageUrl}
               alt={data.setting}
               className="h-full w-full object-cover"
@@ -1304,7 +1306,7 @@ export function SummarySection({
           </Badge>
           {typeof fidelityScore === "number" && (
             <Badge variant="slate" className="font-mono">
-              {fidelityScore}% tutor content preserved
+              Review source content with your tutor
             </Badge>
           )}
         </div>

@@ -1,6 +1,9 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import Image from "next/image";
+
+import { sameVisibleAnswer } from "@/lib/practice-validation";
+import React, { useMemo, useState } from "react";
 import { AnimatePresence, Reorder, motion } from "framer-motion";
 import {
   ArrowDown,
@@ -378,7 +381,12 @@ function MatchingView({
   }
 
   const allPaired = data.pairs.every((p) => !!matches[p.id]);
-  const score = data.pairs.filter((p) => matches[p.id] === p.id).length;
+  const matchesText = (leftId: string, rightId: string | undefined) => {
+    const left = data.pairs.find((p) => p.id === leftId);
+    const right = data.pairs.find((p) => p.id === rightId);
+    return sameVisibleAnswer(left?.right, right?.right);
+  };
+  const score = data.pairs.filter((p) => matchesText(p.id, matches[p.id])).length;
 
   return (
     <div className="space-y-4">
@@ -390,8 +398,8 @@ function MatchingView({
           {data.pairs.map((p, idx) => {
             const isSelected = selectedLeftId === p.id && !checked;
             const isPaired = !!matches[p.id];
-            const isCorrect = checked && matches[p.id] === p.id;
-            const isWrong = checked && matches[p.id] !== p.id;
+            const isCorrect = checked && matchesText(p.id, matches[p.id]);
+            const isWrong = checked && !matchesText(p.id, matches[p.id]);
             return (
               <button
                 key={p.id}
@@ -434,8 +442,8 @@ function MatchingView({
             const linkedLeftIdx = linkedLeftId
               ? data.pairs.findIndex((p) => p.id === linkedLeftId)
               : -1;
-            const isCorrect = checked && linkedLeftId === r.id;
-            const isWrong = checked && linkedLeftId !== r.id;
+            const isCorrect = checked && !!linkedLeftId && matchesText(linkedLeftId, r.id);
+            const isWrong = checked && (!linkedLeftId || !matchesText(linkedLeftId, r.id));
             return (
               <button
                 key={r.id}
@@ -522,11 +530,6 @@ function DragOrderView({
 }) {
   const [items, setItems] = useState<OrderStepItem[]>(() => deterministicShuffle(data.items));
   const [checked, setChecked] = useState(false);
-
-  useEffect(() => {
-    setItems(deterministicShuffle(data.items));
-    setChecked(false);
-  }, [data.items]);
 
   function moveItem(idx: number, dir: -1 | 1) {
     if (checked) return;
@@ -809,7 +812,7 @@ function HotspotView({
       </div>
 
       <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-        <img
+        <Image unoptimized width={800} height={450}
           src={data.imageUrl}
           alt={data.imageAlt}
           className="aspect-[3/2] w-full object-cover"

@@ -1,7 +1,7 @@
 
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { db } from "@/db";
-import { users, lessons } from "@/db/schema";
+import { users, lessons, enrollments } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import type { UserSummary } from "@/types/lesson";
 
@@ -22,7 +22,7 @@ export async function getAuthenticatedUser(): Promise<UserSummary | null> {
         organisation: users.organisation,
       })
       .from(users)
-      .where(eq(users.id, tokenUser.id))
+      .where(and(eq(users.id, tokenUser.id), eq(users.active, true)))
       .limit(1);
 
     if (!user) {
@@ -129,4 +129,17 @@ export async function requireLessonOwner(
       status: 500,
     };
   }
+}
+
+export async function requireAdmin() {
+  const user = await getAuthenticatedUser();
+  if (!user) return { user: null, error: "Authentication required.", status: 401 };
+  if (user.role !== "admin") return { user: null, error: "Administrator access required.", status: 403 };
+  return { user, error: null, status: 200 };
+}
+
+export async function getEnrolledCourseIds(user: UserSummary | null): Promise<Set<string>> {
+  if (!user || user.role !== "learner") return new Set();
+  const rows = await db.select({ id: enrollments.courseId }).from(enrollments).where(eq(enrollments.learnerId, user.id));
+  return new Set(rows.map((row) => row.id));
 }

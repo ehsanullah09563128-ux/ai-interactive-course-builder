@@ -1,7 +1,7 @@
 
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useSyncExternalStore, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -30,7 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
-const SHOW_DEMO_ACCOUNTS = process.env.NODE_ENV === "development";
+const SHOW_DEMO_ACCOUNTS = false;
 
 export function BrandLogo({ compact = false }: { compact?: boolean }) {
   return (
@@ -65,11 +65,7 @@ export function BrandLogo({ compact = false }: { compact?: boolean }) {
 
 export function ThemeToggle() {
   const { theme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useSyncExternalStore(() => () => {}, () => true, () => false);
 
   if (!mounted) {
     return (
@@ -108,19 +104,21 @@ export function Navbar() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
   const [name, setName] = useState("");
 
-  const [role, setRole] = useState<"tutor" | "learner">("learner");
   const [code, setCode] = useState("");
 
-  const [org, setOrg] = useState("QualCraft UK College");
   const [authError, setAuthError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const navItems = [
     { href: "/", label: "Course Hub", icon: BookOpen },
-    { href: "/create", label: "AI Builder", icon: Sparkles },
+    ...(user?.role === "tutor" ? [{ href: "/create", label: "Lesson Builder", icon: Sparkles }] : []),
     { href: "/progress", label: "Progress", icon: BarChart3 },
+    ...(user?.role === "tutor" ? [{ href: "/tutor", label: "Learners", icon: BarChart3 }] : []),
+    ...(user?.role === "admin" ? [{ href: "/admin", label: "Administration", icon: UserIcon }] : []),
+    ...(user ? [{ href: "/security", label: "Security", icon: UserIcon }] : []),
   ];
 
   // Learners cannot activate tutor mode from the interface.
@@ -137,8 +135,8 @@ export function Navbar() {
     e.preventDefault();
     setAuthError("");
 
-    if (authTab === "register" && !/^[A-Z0-9]{6}$/.test(code)) {
-      setAuthError("Please enter a valid 6-character invitation code.");
+    if (authTab === "register" && !/^[a-f0-9]{64}$/.test(code)) {
+      setAuthError("Please enter the 64-character invitation code from your administrator.");
       return;
     }
 
@@ -152,14 +150,12 @@ export function Navbar() {
 
       const payload =
         authTab === "login"
-          ? { email, password }
+          ? { email, password, ...(mfaCode ? { mfaCode } : {}) }
           : {
               name,
               email,
               password,
-              role,
               code,
-              organisation: org,
             };
 
       const res = await fetch(endpoint, {
@@ -176,7 +172,8 @@ export function Navbar() {
       }
 
       setUser(data.user);
-      setViewMode(data.user.role);
+      setViewMode(data.user.role === "tutor" ? "tutor" : "learner");
+      window.location.reload();
       setAuthOpen(false);
 
       setPassword("");
@@ -293,12 +290,12 @@ export function Navbar() {
               </Button>
             )}
 
-            <Button asChild size="sm" className="hidden whitespace-nowrap lg:inline-flex">
+            {user?.role === "tutor" && <Button asChild size="sm" className="hidden whitespace-nowrap lg:inline-flex">
               <Link href="/create">
                 <Sparkles className="h-3.5 w-3.5" />
                 New Lesson
               </Link>
-            </Button>
+            </Button>}
 
             <button
               type="button"
@@ -393,8 +390,7 @@ export function Navbar() {
             </DialogTitle>
 
             <DialogDescription>
-              Optional — guest progress is already saved automatically, or sign in to sync across
-              tutor and learner profiles.
+              Sign in to access your assigned lessons. New accounts require an invitation from your administrator.
             </DialogDescription>
           </DialogHeader>
 
@@ -468,11 +464,12 @@ export function Navbar() {
             {authTab === "register" && (
               <>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label htmlFor="auth-name" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Full Name
                   </label>
 
                   <Input
+                    id="auth-name"
                     required
                     minLength={2}
                     maxLength={80}
@@ -482,80 +479,21 @@ export function Navbar() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Role
-                    </label>
-
-                    <select
-                      value={role}
-                      onChange={(e) => {
-                        setRole(e.target.value as "tutor" | "learner");
-                        setCode("");
-                        setAuthError("");
-                      }}
-                      className="flex h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-900"
-                    >
-                      <option value="learner">Learner</option>
-                      <option value="tutor">Tutor / Developer</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Organisation
-                    </label>
-
-                    <Input
-                      value={org}
-                      maxLength={100}
-                      onChange={(e) => setOrg(e.target.value)}
-                      placeholder="UK College / Provider"
-                    />
-                  </div>
-                </div>
-
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {role === "tutor"
-                      ? "Tutor Invitation Code"
-                      : "Learner Invitation Code"}
-                  </label>
-
-                  <Input
-                    required
-                    type="text"
-                    value={code}
-                    onChange={(e) =>
-                      setCode(
-                        e.target.value
-                          .toUpperCase()
-                          .replace(/[^A-Z0-9]/g, "")
-                          .slice(0, 6)
-                      )
-                    }
-                    placeholder="Enter your 6-character code"
-                    maxLength={6}
-                    minLength={6}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="font-mono tracking-[0.2em] uppercase"
-                  />
-
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Enter the invitation code provided for your selected account type.
-                  </p>
+                  <label htmlFor="invite-code" className="mb-1 block text-xs font-semibold">Invitation code</label>
+                  <Input id="invite-code" required value={code} onChange={e => setCode(e.target.value.trim().toLowerCase())} placeholder="Paste the code from your administrator" minLength={64} maxLength={64} autoComplete="off" />
+                  <p className="mt-1 text-xs text-slate-500">Use the email address your administrator invited. Codes expire after seven days and work once.</p>
                 </div>
               </>
             )}
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label htmlFor="auth-email" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Email Address
               </label>
 
               <Input
+                id="auth-email"
                 type="email"
                 required
                 value={email}
@@ -565,20 +503,26 @@ export function Navbar() {
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label htmlFor="auth-password" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Password
               </label>
 
               <Input
+                id="auth-password"
                 type="password"
                 required
-                minLength={authTab === "register" ? 8 : undefined}
+                minLength={authTab === "register" ? 12 : undefined}
+                maxLength={72}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
               />
             </div>
 
+            {authTab === "login" && <div>
+              <label htmlFor="auth-mfa" className="mb-1 block text-xs font-semibold">Authenticator code (if enabled)</label>
+              <Input id="auth-mfa" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} />
+            </div>}
             {authError && (
               <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
                 {authError}

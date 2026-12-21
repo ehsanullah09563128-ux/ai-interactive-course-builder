@@ -1,6 +1,6 @@
 
 import { NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { lessonProgress, lessons } from "@/db/schema";
@@ -10,7 +10,8 @@ import {
   learnerCookieOptions,
   resolveLearnerSession,
 } from "@/lib/auth";
-import { getAuthenticatedUser } from "@/lib/authorization";
+import { getAuthenticatedUser, getEnrolledCourseIds } from "@/lib/authorization";
+import { canListLesson } from "@/lib/lesson-access";
 import type {
   ActivityAttempt,
   LessonSectionType,
@@ -112,11 +113,7 @@ async function getAccessibleLesson(lessonId: string) {
 
   const user = await getAuthenticatedUser();
 
-  const isOwner =
-    user?.role === "tutor" &&
-    lesson.authorId === user.id;
-
-  if (lesson.status !== "published" && !isOwner) {
+  if (!canListLesson(lesson, user, await getEnrolledCourseIds(user))) {
     return {
       lesson: null,
       error: "Lesson not found.",
@@ -126,6 +123,7 @@ async function getAccessibleLesson(lessonId: string) {
 
   return {
     lesson,
+    user,
     error: null,
     status: 200,
   };
@@ -144,6 +142,13 @@ function validateProgressData(
   );
 
   const validSectionIds = new Set(sectionMap.keys());
+  if (data.quizTotal !== undefined && data.quizTotal !== 0) {
+    const quizLengths = sections.filter((s) => s.type === "quiz").map((s) => {
+      const quiz = s.data as { questions?: unknown[] };
+      return Array.isArray(quiz.questions) ? quiz.questions.length : 0;
+    });
+    if (!quizLengths.includes(data.quizTotal)) return "Quiz total does not match a lesson quiz.";
+  }
 
   // Validate submitted activity attempts against actual lesson sections.
   for (const [key, attempt] of Object.entries(data.activityResults ?? {})) {
@@ -330,6 +335,10 @@ export async function POST(
       );
     }
 
+    if (access.user?.role === "learner" && (parsed.data.quizScore !== undefined || parsed.data.quizTotal !== undefined || Object.values(parsed.data.activityResults ?? {}).some((attempt) => attempt.type === "quiz"))) {
+      return NextResponse.json({ error: "Quiz grades must be submitted through the server-grading endpoint." }, { status: 400 });
+    }
+
     const validationError = validateProgressData(
       parsed.data,
       lesson.sectionsJson
@@ -344,7 +353,10 @@ export async function POST(
 
     const session = await resolveLearnerSession();
 
-    const [existing] = await db
+    return await db.transaction(async (tx) => {
+    // Serialize writes for this learner and lesson, including the first insert.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${session.sessionKey + ":" + lessonId}, 0))`);
+    const [existing] = await tx
       .select()
       .from(lessonProgress)
       .where(
@@ -442,7 +454,7 @@ export async function POST(
     let saved;
 
     if (existing) {
-      [saved] = await db
+      [saved] = await tx
         .update(lessonProgress)
         .set({
           userId: session.userId ?? existing.userId,
@@ -462,7 +474,7 @@ export async function POST(
         .where(eq(lessonProgress.id, existing.id))
         .returning();
     } else {
-      [saved] = await db
+      [saved] = await tx
         .insert(lessonProgress)
         .values({
           lessonId,
@@ -513,6 +525,7 @@ export async function POST(
     }
 
     return res;
+    });
   } catch (error) {
     console.error("POST /api/progress/[lessonId] error:", error);
 
@@ -543,7 +556,9 @@ export async function DELETE(
 
     const session = await resolveLearnerSession();
 
-    await db
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${session.sessionKey + ":" + lessonId}, 0))`);
+      await tx
       .delete(lessonProgress)
       .where(
         and(
@@ -551,6 +566,7 @@ export async function DELETE(
           eq(lessonProgress.sessionKey, session.sessionKey)
         )
       );
+    });
 
     return NextResponse.json({ ok: true });
   } catch (error) {

@@ -1,3 +1,5 @@
+import { redactQuizAnswers } from "@/lib/quiz-assessment";
+import { validateSectionData } from "@/lib/section-validation";
 
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
@@ -9,8 +11,10 @@ import { computeFidelityScore } from "@/lib/ai-engine";
 import { countWords } from "@/lib/utils";
 import {
   getAuthenticatedUser,
+  getEnrolledCourseIds,
   requireTutor,
 } from "@/lib/authorization";
+import { canListLesson } from "@/lib/lesson-access";
 import type { LessonSection } from "@/types/lesson";
 
 export const dynamic = "force-dynamic";
@@ -47,9 +51,18 @@ const patchLessonSchema = z.object({
   learningOutcome: z.string().min(2).max(360).optional(),
   assessmentCriterion: z.string().min(2).max(420).optional(),
   coverImage: z.string().optional(),
-  sourceLecture: z.string().min(20).optional(),
+  sourceLecture: z.string().min(20).max(100000).optional(),
   status: z.enum(["draft", "published"]).optional(),
-  sectionsJson: z.array(z.any()).optional(),
+  sectionsJson: z.array(z.object({
+    id: z.string().min(1).max(100),
+    type: z.enum(["introduction", "definition", "key-concepts", "important-notes", "example", "workplace-example", "real-world-scenario", "case-study", "common-mistakes", "tips", "flashcards", "activity", "knowledge-check", "quiz", "reflection", "summary"]),
+    title: z.string().max(500),
+    presentationStyle: z.string().min(1),
+    isAiGenerated: z.boolean(),
+    fidelityTag: z.enum(["preserved", "structured", "ai-activity"]),
+    estimatedMinutes: z.number().min(0).max(10000),
+    data: z.record(z.string(), z.unknown()),
+  }).passthrough()).min(1).max(200).refine((sections) => new Set(sections.map((s) => s.id)).size === sections.length, "Section IDs must be unique.").refine((sections) => sections.every((section) => validateSectionData(section.type, section.data)), "Invalid section data.").optional(),
 }).strict();
 
 export async function GET(
@@ -75,7 +88,7 @@ export async function GET(
       user?.role === "tutor" && found.authorId === user.id;
 
     // Draft lessons are only accessible to their owners.
-    if (found.status === "draft" && !isOwner) {
+    if (!canListLesson(found, user, await getEnrolledCourseIds(user))) {
       return NextResponse.json(
         { error: "Lesson not found." },
         { status: 404 }
@@ -95,7 +108,7 @@ export async function GET(
       ...safeLesson
     } = found;
 
-    return NextResponse.json({ lesson: safeLesson });
+    return NextResponse.json({ lesson: user?.role === "learner" ? { ...safeLesson, sectionsJson: redactQuizAnswers(safeLesson.sectionsJson) } : safeLesson }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("GET /api/lessons/[id] error:", error);
 
@@ -159,7 +172,7 @@ export async function PATCH(
     const nextSource = data.sourceLecture ?? existing.sourceLecture;
 
     const nextSections =
-      (data.sectionsJson as LessonSection[] | undefined) ??
+      (data.sectionsJson as unknown as LessonSection[] | undefined) ??
       existing.sectionsJson;
 
     const fidelity = computeFidelityScore(

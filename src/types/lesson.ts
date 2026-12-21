@@ -456,7 +456,7 @@ export interface UserSummary {
   id: string;
   name: string;
   email: string;
-  role: "tutor" | "learner";
+  role: "admin" | "tutor" | "learner";
   organisation: string;
 }
 

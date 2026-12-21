@@ -234,7 +234,7 @@ function extractDefinitions(
     ) {
       return;
     }
-    if (seen.has(lower)) return;
+    if (seen.has(lower) || defs.some((d) => d.definition.toLowerCase().replace(/\s+/g, " ") === cleanDef.toLowerCase().replace(/\s+/g, " "))) return;
     seen.add(lower);
     defs.push({
       id: createSectionId("def"),
@@ -622,7 +622,14 @@ function buildQuizQuestions(
       isCorrect: true,
     };
 
-    const options = rotateArray([correctOpt, ...distractors], i + variantSeed + 1);
+    const used = new Set([correctOpt.text.toLowerCase().trim()]);
+    const uniqueDistractors = distractors.filter((option) => {
+      const text = option.text.toLowerCase().trim();
+      if (used.has(text)) return false;
+      used.add(text);
+      return true;
+    });
+    const options = rotateArray([correctOpt, ...uniqueDistractors], i + variantSeed + 1);
     questions.push({
       id: createSectionId("q"),
       prompt: `According to the lecture notes, which statement best defines "${target.term}"?`,
@@ -786,7 +793,17 @@ function buildQuizQuestions(
     }
   }
 
-  return questions.slice(0, 5);
+  return questions.map((question) => {
+    const correctTexts = new Set(question.options.filter((option) => option.isCorrect).map((option) => option.text.trim().toLowerCase()));
+    const seen = new Set<string>();
+    const options = question.options.filter((option) => {
+      const text = option.text.trim().toLowerCase();
+      if (seen.has(text) || (!option.isCorrect && correctTexts.has(text))) return false;
+      seen.add(text);
+      return true;
+    });
+    return { ...question, options };
+  }).filter((question) => question.options.length >= 2).slice(0, 5);
 }
 
 function buildFlashcards(
@@ -912,7 +929,7 @@ export function buildActivityData(
       matching: {
         leftHeading: "Key Terms",
         rightHeading: "Lecture Explanations",
-        pairs,
+        pairs: pairs.filter((pair, index) => pairs.findIndex((other) => other.right.trim().toLowerCase() === pair.right.trim().toLowerCase() || other.left.trim().toLowerCase() === pair.left.trim().toLowerCase()) === index),
       },
     };
   }
@@ -1224,31 +1241,15 @@ export function computeFidelityScore(
     return { score: 100, preservedSentences: 0, totalSentences: 0 };
   }
 
-  const tutorContentBlob = sections
-    .filter((s) => !s.isAiGenerated)
-    .map((s) => `${s.verbatimSource ?? ""} ${JSON.stringify(s.data)}`)
-    .join(" ")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ");
-
-  let preserved = 0;
-  for (const s of sourceSentences) {
-    const words = s
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .split(/\s+/)
-      .filter((w) => w.length >= 4);
-    if (words.length === 0) {
-      preserved++;
-      continue;
-    }
-    const matched = words.filter((w) => tutorContentBlob.includes(w)).length;
-    if (matched / words.length >= 0.72) preserved++;
-  }
-
-  const ratio = preserved / sourceSentences.length;
-  const score = Math.min(100, Math.max(82, Math.round(ratio * 100)));
+  // Approximate source coverage, not proof of factual correctness. Do not
+  // count the hidden verbatimSource field as learner-facing content.
+  const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const content = normalize(sections.filter((section) => !section.isAiGenerated).map(extractPlainTextFromSection).join(" "));
+  const preserved = sourceSentences.filter((sentence) => {
+    const normalized = normalize(sentence);
+    return normalized.length > 0 && content.includes(normalized);
+  }).length;
+  const score = Math.round((preserved / sourceSentences.length) * 100);
   return {
     score,
     preservedSentences: preserved,

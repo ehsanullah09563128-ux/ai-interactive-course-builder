@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   CheckCircle2,
   ChevronLeft,
@@ -35,16 +35,6 @@ export function FlashcardsSection({
     masteryMap
   );
   const [gridFlipped, setGridFlipped] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    setOrder(data.cards);
-    setIndex(0);
-    setFlipped(false);
-  }, [data.cards]);
-
-  useEffect(() => {
-    setLocalMastery((prev) => ({ ...prev, ...masteryMap }));
-  }, [masteryMap]);
 
   if (order.length === 0) {
     return (

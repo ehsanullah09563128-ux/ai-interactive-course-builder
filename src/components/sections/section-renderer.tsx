@@ -37,6 +37,7 @@ import {
   WorkplaceExampleSection,
 } from "./content-sections";
 import { FlashcardsSection } from "./flashcards-section";
+import { AssessedQuiz } from "./assessed-quiz";
 import { ActivitySection } from "./activity-section";
 import {
   KnowledgeCheckSection,
@@ -105,7 +106,8 @@ export interface SectionRendererProps {
   flashcardMastery?: Record<string, "got-it" | "review">;
   onActivityComplete?: (sectionId: string, score: number, maxScore: number) => void;
   onQuizComplete?: (sectionId: string, score: number, maxScore: number) => void;
-  onReflectionSave?: (sectionId: string, text: string) => void;
+  onQuizSubmit?: (sectionId: string, answers: Record<string, string>) => Promise<{ score: number; total: number }>;
+  onReflectionSave?: (sectionId: string, text: string) => Promise<boolean>;
   onFlashcardMastery?: (cardId: string, status: "got-it" | "review") => void;
 }
 
@@ -117,6 +119,7 @@ export function SectionRenderer({
   flashcardMastery,
   onActivityComplete,
   onQuizComplete,
+  onQuizSubmit,
   onReflectionSave,
   onFlashcardMastery,
 }: SectionRendererProps) {
@@ -141,7 +144,7 @@ export function SectionRenderer({
             <div className="flex items-center gap-2">
               {section.isAiGenerated ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] font-semibold text-violet-700 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-300">
-                  <Sparkles className="h-3 w-3" /> AI-Generated Practice
+                  <Sparkles className="h-3 w-3" /> Generated Practice
                 </span>
               ) : (
                 <button
@@ -154,11 +157,11 @@ export function SectionRenderer({
                   title={
                     section.verbatimSource
                       ? "Click to inspect original tutor lecture excerpt"
-                      : "Preserved from tutor lecture"
+                      : "Tutor-provided lesson section"
                   }
                 >
                   <ShieldCheck className="h-3 w-3" />
-                  Tutor&apos;s Original Content
+                  Tutor content
                   {section.verbatimSource && (
                     <span className="ml-0.5 underline opacity-75">
                       {showVerbatim ? "hide" : "source"}
@@ -181,7 +184,7 @@ export function SectionRenderer({
           {showVerbatim && section.verbatimSource && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs leading-relaxed text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100">
               <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                Original Tutor Source Excerpt (Zero Academic Hallucination Check)
+                Tutor source excerpt — review against lesson
               </p>
               <p className="whitespace-pre-line italic">&ldquo;{section.verbatimSource}&rdquo;</p>
             </div>
@@ -228,6 +231,7 @@ export function SectionRenderer({
       {section.type === "tips" && <TipsSection data={section.data} />}
       {section.type === "flashcards" && (
         <FlashcardsSection
+          key={JSON.stringify(section.data)}
           data={section.data}
           presentationStyle={section.presentationStyle}
           masteryMap={flashcardMastery}
@@ -237,6 +241,7 @@ export function SectionRenderer({
       )}
       {section.type === "activity" && (
         <ActivitySection
+          key={JSON.stringify(section.data)}
           data={section.data}
           onComplete={(score, max) => onActivityComplete?.(section.id, score, max)}
         />
@@ -248,16 +253,18 @@ export function SectionRenderer({
         />
       )}
       {section.type === "quiz" && (
-        <QuizSection
+        onQuizSubmit ? <AssessedQuiz key={JSON.stringify(section.data)} data={section.data} onSubmit={(answers) => onQuizSubmit(section.id, answers)} /> : <QuizSection
+          key={JSON.stringify(section.data)}
           data={section.data}
           onComplete={(score, max) => onQuizComplete?.(section.id, score, max)}
         />
       )}
       {section.type === "reflection" && (
         <ReflectionSection
+          key={`${section.id}:${reflectionValue ?? ""}`}
           data={section.data}
           initialValue={reflectionValue ?? ""}
-          onSave={(text) => onReflectionSave?.(section.id, text)}
+          onSave={(text) => onReflectionSave?.(section.id, text) ?? Promise.resolve(false)}
         />
       )}
       {section.type === "summary" && (

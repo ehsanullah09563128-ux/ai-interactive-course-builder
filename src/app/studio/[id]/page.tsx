@@ -93,7 +93,6 @@ export default function StudioPage({
   const [copiedJson, setCopiedJson] = useState(false);
 
   const fetchLesson = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch(`/api/lessons/${id}`, { cache: "no-store" });
       if (!res.ok) {
@@ -125,7 +124,7 @@ export default function StudioPage({
   }, [saveToast]);
 
   async function saveLesson(override?: Partial<LessonRecord>, toastMsg = "Changes saved to PostgreSQL") {
-    if (!lesson) return;
+    if (!lesson) return false;
     setSaving(true);
     try {
       const payload = {
@@ -150,7 +149,15 @@ export default function StudioPage({
         setLesson(data.lesson);
         setDirty(false);
         setSaveToast(toastMsg);
+        return true;
+      } else {
+        const body = await res.json().catch(() => ({}));
+        setSaveToast(body.error || "Unable to save changes. Please try again.");
+        return false;
       }
+    } catch {
+      setSaveToast("Network error. Changes have not been saved.");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -185,11 +192,28 @@ export default function StudioPage({
 
   function duplicateSection(sec: LessonSection) {
     if (!lesson) return;
-    const clone: LessonSection = {
-      ...JSON.parse(JSON.stringify(sec)),
+    // Rewrite nested identifiers and references consistently in the copy.
+    const ids = new Map<string, string>();
+    const collect = (value: unknown) => {
+      if (!value || typeof value !== "object") return;
+      if (Array.isArray(value)) { value.forEach(collect); return; }
+      const record = value as Record<string, unknown>;
+      if (typeof record.id === "string") ids.set(record.id, createSectionId("copy"));
+      Object.values(record).forEach(collect);
+    };
+    collect(sec.data);
+    const rewrite = (value: unknown): unknown => {
+      if (typeof value === "string") return ids.get(value) ?? value;
+      if (Array.isArray(value)) return value.map(rewrite);
+      if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item)]));
+      return value;
+    };
+    const clone = {
+      ...sec,
+      data: rewrite(sec.data),
       id: createSectionId(sec.type.slice(0, 4)),
       title: `${sec.title} (Copy)`,
-    };
+    } as LessonSection;
     const idx = lesson.sectionsJson.findIndex((s) => s.id === sec.id);
     const copy = [...lesson.sectionsJson];
     copy.splice(idx + 1, 0, clone);
@@ -233,7 +257,7 @@ export default function StudioPage({
     try {
       // Save unsaved source edits first if doing full rebuild
       if (dirty) {
-        await saveLesson(undefined, "Saved before regenerating…");
+        if (!(await saveLesson(undefined, "Saved before regenerating…"))) return;
       }
       const res = await fetch(`/api/lessons/${lesson.id}/regenerate`, {
         method: "POST",
@@ -318,7 +342,7 @@ export default function StudioPage({
                   {lesson.unitTitle}
                 </h1>
                 <Badge variant="emerald" className="hidden font-mono text-[10px] md:inline-flex">
-                  <ShieldCheck className="h-3 w-3" /> {lesson.fidelityScore}% verbatim
+                  <ShieldCheck className="h-3 w-3" /> Tutor review required
                 </Badge>
               </div>
               <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
@@ -783,7 +807,7 @@ export default function StudioPage({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-emerald-600" />
-              Original Tutor Source Lecture ({lesson.fidelityScore}% Preserved)
+              Original Tutor Source Lecture (review against lesson)
             </DialogTitle>
             <DialogDescription>
               Side-by-side audit reference proving your original academic text was never rewritten
